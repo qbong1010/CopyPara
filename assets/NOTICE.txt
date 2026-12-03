@@ -1,0 +1,10 @@
+Google Material Icons
+Source: https://github.com/google/material-design-icons/tree/master/font
+Guide: https://developers.google.com/fonts/docs/material_icons
+License: Apache License 2.0 (MaterialIcons-LICENSE.txt)
+The unmodified MaterialIcons-Regular.ttf is embedded as a private GDI+ font.
+Since UI round 1 it is only the last fallback: UI icons use the Windows system
+fonts Segoe Fluent Icons (Windows 11) or Segoe MDL2 Assets (Windows 10), which
+are not redistributed. The embedded file and its license stay for that fallback.
+Codepoint names are taken from MaterialIcons-Regular.codepoints.
+ProjectExplorer.ico is derived from Google's folder glyph on the app's charcoal background.

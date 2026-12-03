@@ -1,0 +1,16 @@
+bin/
+artifacts/
+dist/
+design/out/
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log
+.vs/
+*.user
+/graft/
+/.trail/
+*.zip
+*.zip.sha256
