@@ -42,7 +42,7 @@ namespace ProjectExplorer
                 }
             }
             catch(Exception ex){sidebarWritable=false;notice="바로가기 설정 원본을 보존했습니다 · "+ex.Message;}
-            RenderSidebar();
+            RenderSidebar();EnableSidebarDrop(places,null,null);
         }
         static SidebarSettings SidebarDefaults(string initial)
         {
@@ -63,17 +63,19 @@ namespace ProjectExplorer
         void RenderSidebar(string focusId=null)
         {
             places.SuspendLayout();try{
-                foreach(Control c in places.Controls.Cast<Control>().ToArray())c.Dispose();places.Controls.Clear();locationButtons.Clear();sidebarHeaders.Clear();sidebarEntryButtons.Clear();
+                foreach(Control c in places.Controls.Cast<Control>().ToArray()){tips.SetToolTip(c,null);c.Dispose();}places.Controls.Clear();locationButtons.Clear();sidebarHeaders.Clear();sidebarEntryButtons.Clear();
                 for(int i=0;i<SidebarSections.Length;i++)
                 {
                     string section=SidebarSections[i];bool collapsed=sidebarState.Collapsed.Contains(section);
                     var header=new Panel{Width=Tokens.PlaceWidth,Height=Tokens.SectionHeight,Margin=Tokens.SectionMargin,AccessibleName=SidebarTitles[i]+" 섹션"};
                     var fold=new ChromeButton(SidebarTitles[i],collapsed?"chevron_right":"expand_more"){Dock=DockStyle.Fill,SectionTitle=true,AccessibleName=SidebarTitles[i]+(collapsed?" 펼치기":" 접기")};fold.Click+=delegate{ToggleSidebarSection(section);};
-                    var add=new ChromeButton("+",null){Dock=DockStyle.Right,Width=Tokens.SectionAddWidth,AccessibleName=SidebarTitles[i]+" 추가"};add.Click+=delegate{ShowSidebarAdd(section,add);};
-                    header.Controls.Add(fold);header.Controls.Add(add);places.Controls.Add(header);sidebarHeaders.Add(section,header);EnableSidebarDrop(header,section,null);EnableSidebarDrop(fold,section,null);
+                    var add=new ChromeButton("+",null){Dock=DockStyle.Right,Width=Tokens.SectionAddWidth,AccessibleName=SidebarTitles[i]+" 추가",RevealOnHover=true,ForeColor=Palette.Muted};add.Click+=delegate{ShowSidebarAdd(section,add);};
+                    // "+" appears only while the pointer is over the section header (or the button has keyboard focus).
+                    foreach(Control hot in new Control[]{header,fold,add}){hot.MouseEnter+=delegate{if(!add.Revealed){add.Revealed=true;add.Invalidate();}};hot.MouseLeave+=delegate{if(add.Revealed&&!header.RectangleToScreen(header.ClientRectangle).Contains(Cursor.Position)){add.Revealed=false;add.Invalidate();}};}
+                    header.Controls.Add(fold);header.Controls.Add(add);EnableSidebarDrop(add,null,null);places.Controls.Add(header);sidebarHeaders.Add(section,header);EnableSidebarDrop(header,section,null);EnableSidebarDrop(fold,section,null);
                     foreach(var entry in sidebarState.Items.Where(x=>x.Section==section))
                     {
-                        var item=entry;bool suppressClick=false;var b=MakeButton(item.Name,item.Glyph,delegate{if(!sidebarDragging&&!suppressClick)OpenSidebarEntry(item);});b.Dock=DockStyle.None;b.Width=Tokens.PlaceWidth;b.Height=Tokens.PlaceHeight;b.Margin=new Padding(0,Tokens.PlaceGap,0,Tokens.PlaceGap);b.BackColor=Palette.Background;b.Tag=string.IsNullOrEmpty(item.Key)?item.Path:"quick:"+item.Key;b.AccessibleName=item.Name+(string.IsNullOrEmpty(item.Key)?" · 바로가기":" Quick Drop");b.AccessibleDescription="Enter 열기 · F2 이름 수정 · Delete 제거 · Alt+↑/↓ 순서 변경 · 우클릭 관리";b.Visible=!collapsed;
+                        var item=entry;bool suppressClick=false;var b=MakeButton(item.Name,item.Glyph,delegate{if(!sidebarDragging&&!suppressClick)OpenSidebarEntry(item);});b.Dock=DockStyle.None;b.Width=Tokens.PlaceWidth;b.Height=Tokens.PlaceHeight;b.SidebarItem=true;b.BackColor=Palette.Background;b.Tag=string.IsNullOrEmpty(item.Key)?item.Path:"quick:"+item.Key;b.AccessibleName=item.Name+(string.IsNullOrEmpty(item.Key)?" · 바로가기":" Quick Drop");b.AccessibleDescription="Enter 열기 · F2 이름 수정 · Delete 제거 · Alt+↑/↓ 순서 변경 · 우클릭 관리";b.Visible=!collapsed;
                         tips.SetToolTip(b,item.Name+"\r\n"+(string.IsNullOrEmpty(item.Key)?item.Path:"Windows 알려진 폴더 / 지정 경로")+"\r\n"+b.AccessibleDescription);locationButtons.Add(b);places.Controls.Add(b);sidebarEntryButtons.Add(b,item);
                         b.MouseUp+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Right)ShowSidebarItemMenu(item,b,e.Location);};
                         b.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.F2){RenameSidebar(item);e.SuppressKeyPress=true;}else if(e.KeyCode==Keys.Delete){RemoveSidebar(item);e.SuppressKeyPress=true;}else if(e.Alt&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){MoveSidebarRelative(item,e.KeyCode==Keys.Up?-1:1);e.SuppressKeyPress=true;}else if(e.KeyCode==Keys.Apps||e.Shift&&e.KeyCode==Keys.F10){ShowSidebarItemMenu(item,b,new Point(10,b.Height));e.SuppressKeyPress=true;}};
@@ -82,16 +84,18 @@ namespace ProjectExplorer
                         EnableSidebarDrop(b,section,item.Id);if(item.Id==focusId)BeginInvoke((MethodInvoker)delegate{if(!b.IsDisposed)b.Focus();});
                     }
                 }
-            }finally{places.ResumeLayout();}ApplySidebar();if(sidebarScroll!=null)sidebarScroll.Update();
+            }finally{places.ResumeLayout();}ApplySidebar();ApplyDriveUsage();if(sidebarScroll!=null)sidebarScroll.Update();
         }
         bool sidebarDragging;
         bool SidebarShortcut(Control target,Keys keys){SidebarEntry item;if(target==null||!sidebarEntryButtons.TryGetValue(target,out item))return false;if(keys==(Keys.Alt|Keys.Up)||keys==(Keys.Alt|Keys.Down)){MoveSidebarRelative(item,keys==(Keys.Alt|Keys.Up)?-1:1);return true;}if(keys==Keys.F2){RenameSidebar(item);return true;}if(keys==Keys.Delete){RemoveSidebar(item);return true;}if(keys==Keys.Apps||keys==(Keys.Shift|Keys.F10)){ShowSidebarItemMenu(item,target,new Point(10,target.Height));return true;}return false;}
         void EnableSidebarDrop(Control control,string section,string before)
         {
+            // Our own reorder drag moves a sidebar entry; anything else can only pin a folder (SidebarPinDrop.cs).
             control.AllowDrop=true;
-            control.DragEnter+=delegate(object s,DragEventArgs e){e.Effect=SidebarDropId(e.Data)==null?DragDropEffects.None:DragDropEffects.Move;};
-            control.DragOver+=delegate(object s,DragEventArgs e){e.Effect=SidebarDropId(e.Data)==null?DragDropEffects.None:DragDropEffects.Move;};
-            control.DragDrop+=delegate(object s,DragEventArgs e){string id=SidebarDropId(e.Data);if(id!=null){MoveSidebar(id,section,before);e.Effect=DragDropEffects.Move;}};
+            control.DragEnter+=delegate(object s,DragEventArgs e){if(SidebarDropId(e.Data)==null)PinEnter(e);else e.Effect=section==null?DragDropEffects.None:DragDropEffects.Move;};
+            control.DragOver+=delegate(object s,DragEventArgs e){if(SidebarDropId(e.Data)==null)PinOver(e);else e.Effect=section==null?DragDropEffects.None:DragDropEffects.Move;};
+            control.DragLeave+=delegate{HidePinMarker();};
+            control.DragDrop+=delegate(object s,DragEventArgs e){string id=SidebarDropId(e.Data);if(id==null){PinDrop(e);return;}if(section!=null){MoveSidebar(id,section,before);e.Effect=DragDropEffects.Move;}};
         }
         string SidebarDropId(IDataObject data){if(data==null||!data.GetDataPresent("ProjectExplorer.Sidebar"))return null;string value=data.GetData("ProjectExplorer.Sidebar") as string;string prefix=sidebarDragToken+":";return value!=null&&value.StartsWith(prefix,StringComparison.Ordinal)&&sidebarState.Items.Any(x=>x.Id==value.Substring(prefix.Length))?value.Substring(prefix.Length):null;}
         internal bool MoveSidebar(string id,string section,string before)
@@ -129,7 +133,7 @@ namespace ProjectExplorer
         void RenameSidebar(SidebarEntry item){string name=PromptSidebarText("바로가기 이름 수정",item.Name);if(string.IsNullOrWhiteSpace(name))return;string old=item.Name;item.Name=name.Trim();if(!SaveSidebar())item.Name=old;RenderSidebar(item.Id);}
         void RemoveSidebar(SidebarEntry item){int index=sidebarState.Items.IndexOf(item);sidebarState.Items.Remove(item);if(!SaveSidebar())sidebarState.Items.Insert(index,item);RenderSidebar();}
         void ChooseSidebarFolder(string section,SidebarEntry item){using(var chooser=new FolderBrowserDialog{Description="바로가기의 실제 폴더를 선택하세요.",ShowNewFolderButton=false})if(chooser.ShowDialog(this)==DialogResult.OK){if(item==null)AddSidebarFolder(section,chooser.SelectedPath,null);else if(!string.IsNullOrEmpty(item.Key)){try{ActionStore.Patch(s=>s.QuickFolders[item.Key]=chooser.SelectedPath);ActionNotice(item.Name+" 경로를 수정했습니다.");}catch(Exception ex){ActionNotice("경로 저장 실패 · "+ex.Message);}}else{string old=item.Path;item.Path=chooser.SelectedPath;if(!SaveSidebar())item.Path=old;RenderSidebar(item.Id);}}}
-        internal void AddSidebarFolder(string section,string path,string name){if(!SidebarSections.Contains(section)||string.IsNullOrWhiteSpace(path))return;var item=new SidebarEntry{Section=section,Path=path,Name=string.IsNullOrWhiteSpace(name)?DisplayName(path):name};sidebarState.Items.Add(item);if(!SaveSidebar())sidebarState.Items.Remove(item);else RenderSidebar(item.Id);}
+        internal void AddSidebarFolder(string section,string path,string name){if(!SidebarSections.Contains(section)||string.IsNullOrWhiteSpace(path))return;var item=new SidebarEntry{Section=section,Path=path,Name=string.IsNullOrWhiteSpace(name)?SidebarName(path):name};sidebarState.Items.Add(item);if(!SaveSidebar())sidebarState.Items.Remove(item);else RenderSidebar(item.Id);}
         internal string PromptSidebarText(string title,string value)
         {
             using(var dialog=new DarkToolWindow{Text=title,ClientSize=new Size(520,144),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false})

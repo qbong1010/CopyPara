@@ -165,7 +165,7 @@ namespace ProjectExplorer
         {
             if(projectStarted)return;projectStarted=true;
             for(int i=0;i<paneCount;i++)if(currentProject.State.Tabs==null&&panes[i].Tabs.TabCount==0&&!string.IsNullOrEmpty(initialPath))AddDormantTab(panes[i],new TabSnapshot{Path=initialPath});
-            SetPaneCount(savedCount,false);if(panes[activePane].Tabs.TabCount>0)EnsurePane(activePane);RefreshProjects();
+            SetPaneCount(savedCount,false);if(panes[activePane].Tabs.TabCount>0)EnsurePane(activePane);RefreshProjects();ScheduleVisibleOpen();
         }
         internal string CreateProject(string name,string path,int color)
         {
@@ -173,13 +173,32 @@ namespace ProjectExplorer
             var state=new ProjectState{Name=SafeName(name,"새 프로젝트",64),Color=color,Tabs=new[]{new[]{new TabSnapshot{Path=path??CurrentPath()}},new TabSnapshot[0],new TabSnapshot[0],new TabSnapshot[0]}};
             var p=MakeProject(state);SwitchProject(p.State.Id);SavePaneSettings();return p.State.Id;
         }
+        // A copy is a template: layout, pane names/colours and tab folders only. Management data
+        // (dates, amount, milestones, contacts, source roots) and per-tab history/selection stay behind.
+        internal string DuplicateProject(string name)
+        {
+            CaptureProject(currentProject);var s=currentProject.State;
+            var p=MakeProject(new ProjectState{Name=SafeName(name,CopyName(s.Name),64),Color=s.Color,Count=s.Count,ActivePane=s.ActivePane,
+                Names=s.Names.ToArray(),Colors=s.Colors.ToArray(),Selected=s.Selected.ToArray(),Ratios=s.Ratios==null?null:s.Ratios.ToArray(),
+                Tabs=s.Tabs.Select(tabs=>tabs.Select(t=>new TabSnapshot{Path=t.Path,View=t.View,HasViewState=t.HasViewState}).ToArray()).ToArray()});
+            SwitchProject(p.State.Id);SavePaneSettings();return p.State.Id;
+        }
+        static string CopyName(string name){const string suffix=" 복사본";return name.Substring(0,Math.Min(name.Length,64-suffix.Length))+suffix;}
         internal void RenameProject(string name,int color){currentProject.State.Name=SafeName(name,currentProject.State.Name,64);currentProject.State.Color=color;RefreshProjects();UpdateState();SavePaneSettings();}
+        // Tab order is the order of the saved Projects array, so reordering needs no new setting.
+        internal void MoveProject(string id,int to)
+        {
+            int from=projects.FindIndex(p=>p.State.Id==id);if(from<0)return;
+            to=Math.Max(0,Math.Min(projects.Count-1,to));if(to==from)return;
+            var moved=projects[from];projects.RemoveAt(from);projects.Insert(to,moved);
+            RefreshProjects();SavePaneSettings();UpdateState();
+        }
         internal void SwitchProject(string id)
         {
             var next=projects.FirstOrDefault(p=>p.State.Id==id);if(next==null||next==currentProject)return;
             CloseProductOverlay(false);
             CaptureProject(currentProject);currentProject.LastUsed=Now;currentProject.ReclaimStatus="비활성 · 유예 중";
-            changingProject=true;workspace.SuspendLayout();
+            CancelVisibleOpen();changingProject=true;workspace.SuspendLayout();
             try
             {
                 foreach(var p in panes) {p.Visible=false;if(p.Parent!=null)p.Parent.Controls.Remove(p);}
@@ -189,7 +208,7 @@ namespace ProjectExplorer
                 SetPaneCount(next.State.Count,false);notice="";lastPath="";selectionKey="";metadataVersion++;address.Visible=false;crumbs.Visible=true;
             }
             finally{workspace.ResumeLayout(true);changingProject=false;}
-            EnsurePane(activePane);RefreshProjects();UpdateState();SavePaneSettings();
+            EnsurePane(activePane);RefreshProjects();UpdateState();SavePaneSettings();ScheduleVisibleOpen();
         }
         void RefreshProjects(){PaintPaneHeaders();if(projectIndex!=null)projectIndex.Invalidate();Text=currentProject.State.Name+" — CopyPara";}
         internal void EnsurePane(int index)
@@ -222,6 +241,87 @@ namespace ProjectExplorer
             };
             host.Navigate(state.Path);return host;
         }
+        // Restore and project switch reopen the other visible panes in the background,
+        // one at a time: after the active pane's first enumeration and first file paint, then
+        // each background pane after the previous one's first enumeration.
+        // A new split stays lazy. Only local fixed-drive folders open by themselves; UNC,
+        // removable and cloud/reparse paths keep the waiting placeholder. Focus never moves
+        // (no focusRequests entry). Switching again or changing the layout cancels the pending
+        // run, and each step re-checks that its project is still current. Steps run from WM_TIMER, which Windows delivers only after
+        // posted messages and WM_PAINT, so a background pane never delays the active pane's
+        // first paint the way a chained BeginInvoke (posted before paint) did.
+        int visibleOpenNext;
+        ProjectRuntime visibleOpenProject;
+        ExplorerHost visibleOpenWait;
+        bool visibleOpenWaitPaint;
+        Stopwatch visibleOpenWaitSince;
+        Timer visibleOpenTimer;
+        const int RestoreOpenStepMs=40,RestoreOpenPaintGraceMs=400,RestoreOpenNextMs=250;
+        internal bool VisibleOpenPending {get{return visibleOpenProject!=null;}}
+        // Every cancel (split change, project switch, milestone, close) returns the quiet
+        // "여는 중…" placeholders to the open button, so no pane is left waiting forever.
+        void CancelVisibleOpen()
+        {
+            if(visibleOpenProject!=null)foreach(var pane in visibleOpenProject.Panes)pane.AutoOpening=false;
+            visibleOpenProject=null;visibleOpenWait=null;if(visibleOpenTimer!=null)visibleOpenTimer.Stop();
+        }
+        // Same predicate as VisibleOpenStep: background, unopened, local fixed-drive panes.
+        bool WillAutoOpen(int i){var pane=panes[i];return i!=activePane&&!pane.Opened&&pane.Tabs.SelectedTab!=null&&(pane.ActiveHost!=null||AutoOpenable(PanePath(pane)));}
+        void ScheduleVisibleOpen()
+        {
+            CancelVisibleOpen();if(changingProject||currentProject==null||IsDisposed||Disposing)return;
+            visibleOpenProject=currentProject;visibleOpenNext=0;visibleOpenWait=panes[activePane].Opened?panes[activePane].ActiveHost:null;visibleOpenWaitPaint=true;visibleOpenWaitSince=null;
+            for(int i=0;i<paneCount;i++)panes[i].AutoOpening=WillAutoOpen(i);
+            if(visibleOpenTimer==null){visibleOpenTimer=new Timer{Interval=RestoreOpenStepMs};visibleOpenTimer.Tick+=delegate{VisibleOpenStep();};Disposed+=delegate{visibleOpenTimer.Dispose();};}
+            visibleOpenTimer.Start();
+        }
+        bool VisibleOpenWaitDone(ExplorerHost host)
+        {
+            if(host==null||host.IsDisposed||host.FailedCount>0)return true;
+            if(visibleOpenWaitSince==null)visibleOpenWaitSince=Stopwatch.StartNew();
+            // A background pane gates the next one only briefly, so a slow folder cannot hold
+            // the rest; its parse continues off the UI thread.
+            if(!visibleOpenWaitPaint)return host.CompleteCount>0||visibleOpenWaitSince.ElapsedMilliseconds>=RestoreOpenNextMs;
+            if(host.CompleteCount==0){visibleOpenWaitSince=null;return false;}
+            // Empty folders never paint a file row: give the first paint a short grace period.
+            return host.FirstFilePaintMs>=0||visibleOpenWaitSince.ElapsedMilliseconds>=RestoreOpenPaintGraceMs;
+        }
+        void VisibleOpenStep()
+        {
+            if(visibleOpenProject==null){visibleOpenTimer.Stop();return;}
+            if(IsDisposed||Disposing||visibleOpenProject!=currentProject){CancelVisibleOpen();return;}
+            if(changingProject||!VisibleOpenWaitDone(visibleOpenWait))return;
+            visibleOpenWait=null;visibleOpenWaitSince=null;
+            for(;visibleOpenNext<paneCount;visibleOpenNext++)
+            {
+                int i=visibleOpenNext;var pane=panes[i];
+                if(!WillAutoOpen(i)){pane.AutoOpening=false;continue;}
+                visibleOpenNext++;EnsurePane(i);visibleOpenWait=pane.ActiveHost;visibleOpenWaitPaint=false;return;
+            }
+            CancelVisibleOpen();
+        }
+        internal static bool AutoOpenable(string path)
+        {
+            try
+            {
+                if(string.IsNullOrWhiteSpace(path)||path.Length<3||path.StartsWith("\\\\")||path.StartsWith("//")||path[1]!=':'||!Path.IsPathRooted(path))return false;
+                string full=Path.GetFullPath(path),root=Path.GetPathRoot(full);
+                if(root.Length!=3||Native.GetDriveType(root)!=3)return false;
+                // Reparse (junction, OneDrive/cloud placeholder), offline and recall-on-access folders stay waiting.
+                const FileAttributes recall=(FileAttributes)0x00440000;
+                string current=full.Length>3?full.TrimEnd('\\'):full;
+                while(!string.IsNullOrEmpty(current))
+                {
+                    var a=File.GetAttributes(current);
+                    if((a&FileAttributes.Directory)==0)return false;
+                    if(current.Length<=3)break;
+                    if((a&(FileAttributes.ReparsePoint|FileAttributes.Offline|recall))!=0)return false;
+                    current=Path.GetDirectoryName(current);
+                }
+                return true;
+            }
+            catch{return false;}
+        }
         internal void AdvanceWorkspaceClock(double seconds){if(!IsolatedRunner.CurrentDesktopName().StartsWith("ProjectExplorerProbe_"))throw new InvalidOperationException("격리 시험에서만 시간을 주입할 수 있습니다.");injectedNow=Now+seconds;}
         internal void SetInactiveAgeForProbe(double seconds){AdvanceWorkspaceClock(0);foreach(var p in projects)if(p!=currentProject)p.LastUsed=Now-seconds;}
         internal int SweepWorkspaces()
@@ -247,7 +347,7 @@ namespace ProjectExplorer
             }
             if(released>0)SavePaneSettings();return released;
         }
-        void WorkspaceTick(){if(Now-lastSweep<15)return;lastSweep=Now;SweepWorkspaces();}
+        void WorkspaceTick(){WatchOpenFolders();if(Now-lastSweep<15)return;lastSweep=Now;SweepWorkspaces();}
         void DisposeProjects(){changingProject=true;foreach(var p in projects)foreach(var pane in p.Panes)pane.Dispose();tabStates.Clear();focusRequests.Clear();}
         void InitializeProjectIndex(Control shell)
         {
@@ -264,6 +364,7 @@ namespace ProjectExplorer
             var menu=new ContextMenuStrip {Renderer=new DarkMenuRenderer()};
             menu.Items.Add("새 프로젝트…",null,delegate{BeginInvoke((MethodInvoker)delegate{EditProject(true);});});
             menu.Items.Add("프로젝트 이름과 색…",null,delegate{BeginInvoke((MethodInvoker)delegate{EditProject(false);});});
+            var duplicate=menu.Items.Add("이 프로젝트 복제…",null,delegate{BeginInvoke((MethodInvoker)delegate{ShowDuplicateDialog();});});duplicate.Enabled=projects.Count<32;
             menu.Items.Add("리소스 모니터…",null,delegate{BeginInvoke((MethodInvoker)delegate{OpenResourceMonitor();});});
             menu.Items.Add(new ToolStripSeparator());
             foreach(var p in projects){string id=p.State.Id;var item=new ToolStripMenuItem(p.State.Name){Checked=p==currentProject};item.Click+=delegate{BeginInvoke((MethodInvoker)delegate{SwitchProject(id);});};menu.Items.Add(item);}
@@ -295,7 +396,17 @@ namespace ProjectExplorer
                 var color=new ChromeButton("색 선택…",null){Left=18,Top=112,Width=140};var swatch=new PanelDot {Left=170,Top=112,Width=24,Height=34,BackColor=selected};
                 color.Click+=delegate{using(var picker=new ColorDialog{Color=selected,FullOpen=true})if(picker.ShowDialog(dialog)==DialogResult.OK){selected=picker.Color;swatch.BackColor=selected;swatch.Invalidate();}};
                 var save=new ChromeButton(create?"만들기":"저장",null){Left=290,Top=172,Width=98,DialogResult=DialogResult.OK};dialog.Content.Controls.AddRange(new Control[]{name,path,color,swatch,save});dialog.AcceptButton=save;
-                if(dialog.ShowDialog(this)==DialogResult.OK){if(create){if(projects.Count>=32){notice="프로젝트는 최대 32개입니다.";return;}CreateProject(name.Text,path.Text,selected.ToArgb());}else RenameProject(name.Text,selected.ToArgb());}
+                if(dialog.ShowDialog(this)==DialogResult.OK){if(create){if(projects.Count>=32){notice="프로젝트는 최대 32개입니다.";return;}CreateProject(name.Text,AddressInput.FolderOnly(path.Text),selected.ToArgb());}else RenameProject(name.Text,selected.ToArgb());}
+            }
+        }
+        void ShowDuplicateDialog()
+        {
+            using(var dialog=new DarkToolWindow {Text="프로젝트 복제",ClientSize=new Size(410,200),StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false})
+            {
+                var name=new TextBox {Text=CopyName(ProjectName),MaxLength=64,Left=18,Top=20,Width=370,AccessibleName="프로젝트 이름",BackColor=Palette.Background,ForeColor=Palette.Text};
+                var hint=new Label {Text="분할 배치, 패널 이름·색, 탭 폴더를 복사합니다.\r\n관리 정보와 자료 위치는 복사하지 않습니다.",Left=15,Top=56,Width=376,Height=44,ForeColor=Palette.Muted};
+                var save=new ChromeButton("복제",null){Left=290,Top=116,Width=98,DialogResult=DialogResult.OK};dialog.Content.Controls.AddRange(new Control[]{name,hint,save});dialog.AcceptButton=save;
+                if(dialog.ShowDialog(this)==DialogResult.OK&&projects.Count<32)DuplicateProject(name.Text);
             }
         }
         internal string[] ProjectIds {get{return projects.Select(p=>p.State.Id).ToArray();}}

@@ -19,6 +19,15 @@ namespace ProjectExplorer
             if(!await Until(()=>form.ActiveHost!=null&&!form.ActiveHost.IsBusy&&form.ActiveHost.CompleteCount>0,12000))throw new TimeoutException("Panel "+i+" "+(form.ActiveHost==null?"null":form.ActiveHost.LoadStatus));
             await Until(()=>form.ActiveHost.ListWindow!=IntPtr.Zero&&form.ActiveHost.ItemCount(false)>0,4000);
         }
+        // Restore/switch policy: visible local panes open in the background within 2 s of the
+        // active pane, then the probe waits for them to settle so busy-guarded actions work.
+        internal static async Task<bool> VisibleOpened(ExplorerForm f,int ms)
+        {
+            var watch=Stopwatch.StartNew();bool opened=await Until(()=>!f.VisibleOpenPending&&Enumerable.Range(0,f.PaneCount).All(i=>f.Pane(i).ActiveHost!=null),ms);
+            result.Performance.Add(new Dictionary<string,object>{{"kind","restore_visible_open"},{"limitMs",ms},{"openedMs",watch.Elapsed.TotalMilliseconds},{"opened",opened},{"panes",f.PaneCount},{"note","From the caller's active-pane-ready point to every visible pane having a host."}});
+            await Until(()=>Enumerable.Range(0,f.PaneCount).All(i=>f.Pane(i).ActiveHost==null||!f.Pane(i).ActiveHost.IsBusy),8000);
+            return opened;
+        }
         static async Task OpenPanes(int count)
         {for(int i=0;i<count;i++)await ReadyPane(i);}
         static async Task<bool> WaitingKey(Control keyboard,Keys key,int pane)
@@ -31,10 +40,8 @@ namespace ProjectExplorer
         static void ActiveTargetCheck(string stage)
         {
             int active=form.ActivePaneIndex;var marked=Enumerable.Range(0,form.PaneCount).Where(i=>form.Pane(i).ActiveFrame).ToArray();
-            var grid=Descendants(form).OfType<PaneGrid>().First();
             string tool=Descendants(form).OfType<Label>().First(b=>b.AccessibleName!=null&&b.AccessibleName.StartsWith("뒤로·위로·주소 이동을 패널 ")).Text;
-            var pressed=Enumerable.Range(0,4).Where(i=>(grid.AccessibilityObject.GetChild(i).State&AccessibleStates.Pressed)!=0).ToArray();
-            Check("workspace_active_target_"+stage,marked.Length==1&&marked[0]==active&&pressed.SequenceEqual(marked)&&tool=="패널 "+(active+1),new{index=active,marked=marked,grid=pressed,tool=tool,header=form.Pane(active).Header.Text});
+            Check("workspace_active_target_"+stage,marked.Length==1&&marked[0]==active&&tool=="패널 "+(active+1),new{index=active,marked=marked,tool=tool,header=form.Pane(active).Header.Text});
         }
         static ContextMenuStrip VisibleMenu()
         {ContextMenuStrip menu=null;EnumThreadWindows(GetCurrentThreadId(),delegate(IntPtr h,IntPtr p){var c=Control.FromHandle(h) as ContextMenuStrip;if(c!=null&&c.Visible)menu=c;return true;},IntPtr.Zero);return menu;}
@@ -111,17 +118,17 @@ namespace ProjectExplorer
             foreach(string theme in new[]{"light","dark"}){form.SetAppTheme(theme);await Task.Delay(400);ActiveTargetCheck("panel4_theme_"+theme);CaptureWindow("워크스페이스_"+theme+"_패널4_대상일치");}
             string p0=form.Pane(0).ActiveHost.LocationPath;form.NavigateAddress(Path.Combine(root,"A"));await Until(()=>SamePath(form.ActiveHost.LocationPath,Path.Combine(root,"A")),4000);Check("workspace_real_target_panel4",SamePath(form.Pane(3).ActiveHost.LocationPath,Path.Combine(root,"A"))&&SamePath(form.Pane(0).ActiveHost.LocationPath,p0),form.ActivePaneIndex);await Go(form.ActiveHost,folder);
             form.HandleShortcut(Keys.F6);ActiveTargetCheck("f6_panel1");
-            foreach(string theme in new[]{"light","dark"}){form.SetAppTheme(theme);form.SwitchProject(a);int expected=theme=="light"?0xFFFFFF:0x1F1B18;Check("workspace_cross_project_theme_immediate_"+theme,Native.SendMessage(form.ActiveHost.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32()==expected,Native.SendMessage(form.ActiveHost.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32());form.SwitchProject(c);}
+            foreach(string theme in new[]{"light","dark"}){form.SetAppTheme(theme);form.SwitchProject(a);int expected=theme=="light"?0xFFFFFF:DarkListColor;Check("workspace_cross_project_theme_immediate_"+theme,Native.SendMessage(form.ActiveHost.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32()==expected,Native.SendMessage(form.ActiveHost.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32());form.SwitchProject(c);}
             form.Size=new Size(790,620);await Task.Delay(200);CaptureWindow("워크스페이스_좁은폭_긴한글_4분할");form.Size=new Size(1280,860);
             for(int i=0;i<10;i++){await SwitchSample(i%2==0?a:b,"workspace_warm_switch");}
             form.SwitchProject(c);await ReadyPane(0);int oldLive=form.LiveBrowserCount;
             form.SetInactiveAgeForProbe(1199);Check("workspace_19_59_keeps_views",form.SweepWorkspaces()==0&&form.LiveBrowserCount==oldLive,form.LifecycleStatus);
             form.AdvanceWorkspaceClock(1);int freed=form.SweepWorkspaces();Check("workspace_20_00_releases_inactive",freed==8&&form.LiveBrowserCount==4&&ExplorerHost.LiveComBrowsers==4,new{freed=freed,live=form.LiveBrowserCount,com=ExplorerHost.LiveComBrowsers});await WorkspaceResource("expired_inactive_2_projects_active_4_views");
             Check("workspace_selection_saved_before_restore",form.ProjectStates.First(p=>p.Id==a).Tabs[2][0].Selection.Contains(selected,StringComparer.OrdinalIgnoreCase),form.ProjectStates.First(p=>p.Id==a).Tabs[2][0].Selection);
-            await SwitchSample(a,"workspace_reactivate_one");Check("workspace_reentry_only_last_active",form.ActivePaneIndex==2&&form.Pane(2).ActiveHost!=null&&Enumerable.Range(0,4).Where(i=>i!=2).All(i=>form.Pane(i).ActiveHost==null),form.ActivePaneIndex);await Task.Delay(350);
+            await SwitchSample(a,"workspace_reactivate_one");bool reentryActive=form.ActivePaneIndex==2&&form.Pane(2).ActiveHost!=null;Check("workspace_reentry_active_then_visible",reentryActive&&await VisibleOpened(form,5000),new{active=form.ActivePaneIndex,live=form.LiveBrowserCount});await Task.Delay(350);
             Check("workspace_selection_restore_safe",form.ActiveHost.SelectedPaths().Contains(selected,StringComparer.OrdinalIgnoreCase),new{expected=selected,actual=form.ActiveHost.SelectedPaths()});
             Check("workspace_history_restore_back",await Travel(form.ActiveHost,0x4000,Path.Combine(root,"A")),form.ActiveHost.LocationPath);await Go(form.ActiveHost,folder);
-            form.AdvanceWorkspaceClock(1200);form.SweepWorkspaces();Check("workspace_only_one_native_after_expiry",form.LiveBrowserCount==1&&ExplorerHost.LiveComBrowsers==1,form.LiveBrowserCount);await WorkspaceResource("expired_only_1_native_view");
+            form.AdvanceWorkspaceClock(1200);form.SweepWorkspaces();Check("workspace_only_current_visible_after_expiry",form.LiveBrowserCount==4&&ExplorerHost.LiveComBrowsers==4,form.LiveBrowserCount);await WorkspaceResource("expired_only_current_4_native_views");
             for(int i=0;i<4;i++){var watch=Stopwatch.StartNew();await ReadyPane(i);result.Performance.Add(new Dictionary<string,object>{{"kind","workspace_panel_click"},{"panel",i},{"firstItemsMs",watch.Elapsed.TotalMilliseconds},{"liveCom",ExplorerHost.LiveComBrowsers}});}await WorkspaceResource("reactivated_all_4_native_views");
             // True A -> B -> A without pumping messages between requests: stale parse cannot retarget A.
             FolderParser.TestDelayMs=250;form.SwitchProject(b);form.SwitchProject(a);await Task.Delay(500);FolderParser.TestDelayMs=0;Check("workspace_rapid_A_B_A",form.CurrentProjectId==a&&SamePath(form.ActiveHost.LocationPath,folder),form.CurrentProjectId);
@@ -129,7 +136,7 @@ namespace ProjectExplorer
             form.NavigateAddress(Path.Combine(root,"does-not-exist"));await Until(()=>!host.IsBusy,4000);Check("workspace_inaccessible_retry_ui",host.FailedCount>0&&host.LoadStatus.Contains("다시 시도"),host.LoadStatus);form.SwitchProject(c);await ReadyPane(0);Check("workspace_error_does_not_block_switch",form.CurrentProjectId==c,form.ProjectName);
             form.SwitchProject(a);host.Navigate(folder);await Until(()=>!host.IsBusy&&SamePath(host.LocationPath,folder),5000);
             for(int i=0;i<6;i++){form.SwitchProject(c);await ReadyPane(0);form.AdvanceWorkspaceClock(1200);form.SweepWorkspaces();await SwitchSample(a,"workspace_recreate_warm_os_cache");await ReadyPane(0);}
-            await ProjectCrud(folder);form.SwitchProject(a);await ReadyPane(2);
+            await ProjectCrud(folder);await ProjectDuplicate(a);form.SwitchProject(a);await ReadyPane(2);await VisibleOpened(form,4000);
             await Add(folder);form.Size=new Size(790,620);await Task.Delay(200);var narrow=form.Pane(2);var strip=narrow.Strip;int reserved=(int)typeof(TabStrip).GetProperty("Reserved",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(strip,null);int tabWidth=(int)typeof(TabStrip).GetProperty("TabWidth",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(strip,null);Check("workspace_narrow_hit_regions_disjoint",tabWidth<=strip.Width-reserved&&reserved==38,new{width=strip.Width,tabWidth=tabWidth,reserved=reserved});int tabsBefore=narrow.Tabs.TabCount;await Mouse(strip,new Point(tabWidth-2,strip.Height/2));Check("workspace_narrow_tab_close_edge",narrow.Tabs.TabCount==tabsBefore-1,narrow.Tabs.TabCount);await ReadyPane(2);form.Size=new Size(1280,860);
             var busy=form.ActiveHost;FolderParser.TestDelayMs=700;busy.Navigate(folder);form.SwitchProject(c);form.SetInactiveAgeForProbe(1200);form.SweepWorkspaces();Check("workspace_inflight_reclaim_deferred",!busy.IsDisposed&&busy.IsBusy,form.LifecycleStatus);FolderParser.TestDelayMs=0;await Until(()=>!busy.IsBusy,3000);form.SweepWorkspaces();Check("workspace_inflight_reclaimed_when_safe",busy.IsDisposed,form.LifecycleStatus);form.SwitchProject(a);await ReadyPane(2);
             form.SwitchProject(c);await ReadyPane(0);form.SetInactiveAgeForProbe(1200);form.SweepWorkspaces();FolderParser.TestDelayMs=180;form.SwitchProject(a);form.SetActivePane(2,true);form.SwitchProject(c);form.SetActivePane(0,true);IntPtr focused=ProbeFocusWindow();await Task.Delay(700);FolderParser.TestDelayMs=0;Check("workspace_background_restore_preserves_focus",ProbeFocusWindow()==focused&&form.CurrentProjectId==c,new{before=focused.ToInt64(),after=ProbeFocusWindow().ToInt64()});form.SwitchProject(a);await ReadyPane(2);
@@ -137,7 +144,7 @@ namespace ProjectExplorer
             form.SetActivePane(2,false);form.SetPaneIdentity(2,"재실행 보존 패널",Color.CadetBlue);form.SetAppTheme("light");Check("workspace_settings_save",form.SavePaneSettings(),ExplorerForm.SettingsPath);
             string settings=ExplorerForm.SettingsPath;string original=File.ReadAllText(settings);
             using(var restored=new ExplorerForm(null,true))
-            {restored.Show();await Task.Delay(500);Check("workspace_relaunch_state_lazy",restored.ProjectCount==3&&restored.PaneCount==4&&restored.ActivePaneIndex==2&&restored.Pane(2).PaneName=="재실행 보존 패널"&&restored.Pane(2).ActiveHost!=null&&restored.Pane(0).ActiveHost==null,new{projects=restored.ProjectCount,count=restored.PaneCount,active=restored.ActivePaneIndex});Check("workspace_hidden_tab_not_created",restored.Tabs.TabCount==2&&restored.Tabs.TabPages[0].Tag==null&&restored.Tabs.SelectedIndex==1,restored.Tabs.TabCount);restored.Tabs.SelectedIndex=0;await Task.Delay(250);Check("workspace_hidden_tab_created_on_selection",restored.Tabs.TabPages[0].Tag is ExplorerHost,restored.Tabs.SelectedIndex);restored.Close();}
+            {restored.Show();await Until(()=>restored.Pane(restored.ActivePaneIndex).ActiveHost!=null&&restored.Pane(restored.ActivePaneIndex).ActiveHost.CompleteCount>0,8000);bool relaunchVisible=await VisibleOpened(restored,2000);Check("workspace_relaunch_state_visible_open",restored.ProjectCount==3&&restored.PaneCount==4&&restored.ActivePaneIndex==2&&restored.Pane(2).PaneName=="재실행 보존 패널"&&restored.Pane(2).ActiveHost!=null&&relaunchVisible,new{projects=restored.ProjectCount,count=restored.PaneCount,active=restored.ActivePaneIndex});Check("workspace_hidden_tab_not_created",restored.Tabs.TabCount==2&&restored.Tabs.TabPages[0].Tag==null&&restored.Tabs.SelectedIndex==1&&Enumerable.Range(0,4).All(i=>restored.Pane(i).Tabs.TabPages.Cast<TabPage>().All(t=>t==restored.Pane(i).Tabs.SelectedTab||t.Tag==null)),restored.Tabs.TabCount);restored.Tabs.SelectedIndex=0;await Task.Delay(250);Check("workspace_hidden_tab_created_on_selection",restored.Tabs.TabPages[0].Tag is ExplorerHost,restored.Tabs.SelectedIndex);restored.Close();}
             File.WriteAllText(settings,"{corrupt");using(var broken=new ExplorerForm(null,true)){Check("workspace_corrupt_never_overwritten",!broken.SavePaneSettings()&&File.ReadAllText(settings)=="{corrupt",settings);}File.WriteAllText(settings,original);
             string missingVersion="{\"Projects\":[{\"Name\":\"보존 대상\"}]}";File.WriteAllText(settings,missingVersion);using(var broken=new ExplorerForm(null,true))Check("workspace_missing_version_never_overwritten",!broken.SavePaneSettings()&&File.ReadAllText(settings)==missingVersion,settings);File.WriteAllText(settings,original);
             string legacy=Path.Combine(root,"legacy.json");File.WriteAllText(legacy,"{\"Version\":1,\"Count\":4,\"Names\":[\"기존 이름\"],\"Colors\":[-16744448],\"Ratios\":[0.42,0.45,0.55],\"Theme\":\"light\"}");Environment.SetEnvironmentVariable("PROJECT_EXPLORER_SETTINGS",legacy);
@@ -152,6 +159,49 @@ namespace ProjectExplorer
             form.SwitchProject(a);form.SetAppTheme("light");await ReadyPane(2);await Task.Delay(200);CaptureWindow("워크스페이스_출시후보_라이트_지연복원");form.SetAppTheme("dark");await Task.Delay(200);CaptureWindow("워크스페이스_출시후보_다크_지연복원");
             foreach(string id in form.ProjectIds){form.SwitchProject(id);form.CloseAllTabs();}await WorkspaceResource("final_all_projects_tabs_closed");Check("workspace_all_com_released",ExplorerHost.LiveComBrowsers==0,ExplorerHost.LiveComBrowsers);
             Pending("workspace_high_contrast_dpi","Global Windows high contrast/DPI settings were not changed. System palette branch exists; real 125/150/200% and screen reader remain [확인 필요].");
+        }
+        // Restore opens only local fixed-drive folders; UNC and junction/cloud-reparse panes keep
+        // the waiting placeholder, the active pane opens first and focus never moves.
+        internal static async Task RestoreLocalOnly(string project,string folder)
+        {
+            string second=Path.Combine(root,"복원_로컬2");Directory.CreateDirectory(second);File.WriteAllText(Path.Combine(second,"복원.txt"),"Disposable restore fixture.");
+            string junction=Path.Combine(root,"연결_junction"),unc=@"\\127.0.0.1\copypara-probe-absent\folder";
+            using(var mk=Process.Start(new ProcessStartInfo("cmd.exe","/c mklink /J \""+junction+"\" \""+folder+"\"" ){CreateNoWindow=true,UseShellExecute=false}))mk.WaitForExit(5000);
+            bool junctionMade=Directory.Exists(junction)&&(File.GetAttributes(junction)&FileAttributes.ReparsePoint)!=0;
+            Check("workspace_auto_open_local_only",ExplorerForm.AutoOpenable(folder)&&!ExplorerForm.AutoOpenable(unc)&&(!junctionMade||!ExplorerForm.AutoOpenable(junction))&&!ExplorerForm.AutoOpenable(Path.Combine(root,"missing-folder"))&&!ExplorerForm.AutoOpenable(Directory.GetFiles(folder)[0])&&!ExplorerForm.AutoOpenable("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"),new{junction=junctionMade});
+            form.SwitchProject(project);await Until(()=>form.ActiveHost!=null&&form.ActiveHost.CompleteCount>0,8000);await VisibleOpened(form,4000);
+            var preset=new WorkspacePreset{Count=4,ActivePane=0,Ratios=new[]{.5,.5,.5},Names=new[]{"로컬","UNC","연결","로컬 2"},Colors=new[]{Color.SeaGreen.ToArgb(),Color.SteelBlue.ToArgb(),Color.Peru.ToArgb(),Color.MediumPurple.ToArgb()},Selected=new[]{0,0,0,0},Paths=new[]{new[]{folder},new[]{unc},new[]{junctionMade?junction:unc},new[]{second}}};
+            bool applied=form.ApplyMilestone(project,new ProjectMilestone{Preset=preset},false);
+            bool activeOnly=form.Pane(0).ActiveHost!=null&&Enumerable.Range(1,3).All(i=>form.Pane(i).ActiveHost==null);var original=form.Management.Undo;
+            // Read synchronously after the apply, before the first scheduler tick can open pane 3.
+            Func<int,Button> waitButton=i=>Descendants(form.Pane(i).Waiting).OfType<Button>().First();
+            bool quietLocal=form.Pane(3).Waiting.Visible&&form.Pane(3).AutoOpening&&waitButton(3).AccessibleName=="패널 여는 중";
+            bool buttonKept=Enumerable.Range(1,2).All(i=>form.Pane(i).Waiting.Visible&&!form.Pane(i).AutoOpening&&waitButton(i).AccessibleName=="대기 패널 열기");
+            Check("workspace_restore_auto_target_no_button",applied&&quietLocal,new{visible=form.Pane(3).Waiting.Visible,opening=form.Pane(3).AutoOpening,name=waitButton(3).AccessibleName});
+            Check("workspace_restore_non_target_keeps_button",applied&&buttonKept,Enumerable.Range(1,2).Select(i=>waitButton(i).AccessibleName).ToArray());
+            await Until(()=>form.ActiveHost!=null&&form.ActiveHost.CanInteract,8000);form.ActiveHost.FocusView();await Until(()=>ProbeFocusWindow()==form.ActiveHost.ListWindow,1000);IntPtr focused=ProbeFocusWindow();
+            var watch=Stopwatch.StartNew();bool settled=await Until(()=>!form.VisibleOpenPending,3000);double settledMs=watch.Elapsed.TotalMilliseconds;await Until(()=>form.Pane(3).ActiveHost!=null&&!form.Pane(3).ActiveHost.IsBusy,5000);
+            Check("workspace_restore_active_first",applied&&activeOnly,new{applied=applied,live=form.LiveBrowserCount});
+            Check("workspace_restore_local_opens_unc_waits",settled&&form.Pane(3).ActiveHost!=null&&form.Pane(3).Opened&&form.Pane(1).ActiveHost==null&&form.Pane(1).Waiting.Visible&&form.Pane(2).ActiveHost==null&&form.Pane(2).Waiting.Visible,new{settledMs=settledMs,p1=form.Pane(1).ActiveHost!=null,p2=form.Pane(2).ActiveHost!=null,p3=form.Pane(3).ActiveHost!=null});
+            Check("workspace_restore_open_keeps_focus",ProbeFocusWindow()==focused&&form.ActivePaneIndex==0,new{before=focused.ToInt64(),after=ProbeFocusWindow().ToInt64()});
+            foreach(string theme in new[]{"light","dark"}){form.SetAppTheme(theme);await Task.Delay(200);CaptureWindow("워크스페이스_"+theme+"_복원_로컬만자동열기_UNC대기");}
+            // A split change cancels the pending reopen: the quiet pane gets its open button back and stays lazy.
+            await Until(()=>Enumerable.Range(0,4).All(i=>form.Pane(i).ActiveHost==null||!form.Pane(i).ActiveHost.IsBusy),5000);
+            bool reapplied=form.ApplyMilestone(project,new ProjectMilestone{Preset=preset},false);bool quietAgain=form.Pane(3).AutoOpening;
+            form.SetPaneCount(4);bool back=!form.VisibleOpenPending&&form.Pane(3).Waiting.Visible&&!form.Pane(3).AutoOpening&&waitButton(3).AccessibleName=="대기 패널 열기";
+            await Task.Delay(600);bool lazy=form.Pane(3).ActiveHost==null&&form.Pane(3).Waiting.Visible&&!form.Pane(3).AutoOpening;
+            Check("workspace_restore_cancel_restores_button",reapplied&&quietAgain&&back&&lazy,new{reapplied=reapplied,quiet=quietAgain,back=back,lazy=lazy});
+            // Enter on a quiet pane opens it at once; the scheduler then skips it and finishes cleanly.
+            await Until(()=>form.ActiveHost!=null&&!form.ActiveHost.IsBusy,5000);
+            // The slowed active parse holds the scheduler so Enter reaches a pane that is still quiet.
+            FolderParser.TestDelayMs=900;bool entered,done;
+            try{reapplied=form.ApplyMilestone(project,new ProjectMilestone{Preset=preset},false);quietAgain=form.Pane(3).AutoOpening;entered=quietAgain&&form.Pane(3).ActiveHost==null&&await WaitingKey(waitButton(3),Keys.Enter,3);}
+            finally{FolderParser.TestDelayMs=0;}
+            done=await Until(()=>!form.VisibleOpenPending,5000);
+            Check("workspace_restore_opening_enter_safe",reapplied&&quietAgain&&entered&&done&&form.ActivePaneIndex==3&&form.Pane(3).Opened&&!form.Pane(3).AutoOpening&&form.Pane(1).ActiveHost==null&&!form.Pane(1).AutoOpening,new{reapplied=reapplied,quiet=quietAgain,entered=entered,done=done,active=form.ActivePaneIndex});
+            await Until(()=>Enumerable.Range(0,4).All(i=>form.Pane(i).ActiveHost==null||!form.Pane(i).ActiveHost.IsBusy),5000);
+            form.ApplyMilestone(project,new ProjectMilestone{Preset=original},true);await Until(()=>form.ActiveHost!=null&&!form.ActiveHost.IsBusy,8000);await VisibleOpened(form,4000);
+            try{if(junctionMade)Directory.Delete(junction);}catch{}
         }
         static IEnumerable<string> Values(string[] args,string flag){for(int i=0;i+1<args.Length;i++)if(args[i]==flag)yield return args[i+1];}
     }

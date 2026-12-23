@@ -16,7 +16,6 @@ namespace ProjectExplorer
     // its own metrics and only consumes the colour tokens.
     internal static partial class Tokens
     {
-        internal static int ShadowAlpha{get{return Palette.IsDark?ShadowAlphaDark:ShadowAlphaLight;}}
         // U() base: layout px are written against FontBody, so changing the body
         // size in tokens.json does not rescale the chrome.
         internal static int Scale(int value,Font font){return (int)Math.Round(value*font.SizeInPoints/FontBody);}
@@ -88,19 +87,27 @@ namespace ProjectExplorer
         internal static Color SelectionIdleEdge{get{return Hex(IsDark?Tokens.Dark.SelectionIdleEdge:Tokens.Light.SelectionIdleEdge);}}
         internal static Color SelectionMark{get{return ProjectAccent;}}
         internal static Color PanelEdge{get{return Line;}}
+        internal static Color CardLine{get{return Pick(Tokens.Dark.CardLine,Tokens.Light.CardLine,SystemColors.WindowFrame);}}
+        internal static Color SidebarSelected{get{return Pick(Tokens.Dark.SidebarSelected,Tokens.Light.SidebarSelected,SystemColors.Highlight);}}
         internal static Color PanelActiveEdge{get{return ProjectAccent;}}
-        internal static Color PanelActiveHead{get{return Hex(IsDark?Tokens.Dark.PanelActiveHead:Tokens.Light.PanelActiveHead);}}
-        internal static Color Shadow{get{return Color.FromArgb(Tokens.ShadowAlpha,Color.Black);}}
         // Accent chip (pane number, "패널 N"): color-mix(accent 13%, panel).
         internal static Color ChipFill{get{return SystemInformation.HighContrast?SystemColors.Highlight:Mix(Surface,ProjectAccent,Tokens.MixChip);}}
         internal static Color ChipInk{get{return SystemInformation.HighContrast?SystemColors.HighlightText:ProjectAccent;}}
         // Icons sit one step quieter than labels (Onlook: muted icon, text colour label).
         internal static Color QuietIcon(Color ink){return Mix(ink,Muted,Tokens.MixQuietIcon);}
+        // Resting colour of secondary pane-header icons: still >= 3:1 on the card, quieter than Muted.
+        internal static Color FaintIcon{get{return SystemInformation.HighContrast?SystemColors.ControlText:Mix(Surface,Muted,Tokens.MixFaintIcon);}}
         // Overlay scrollbar thumb ink and its rest/hot alpha.
         internal static Color ScrollInk{get{return Hex(IsDark?Tokens.Dark.ScrollInk:Tokens.Light.ScrollInk);}}
         internal static int ScrollAlpha(bool hot){return hot?Pct(Tokens.ScrollAlphaHotDark,Tokens.ScrollAlphaHotLight):Pct(Tokens.ScrollAlphaRestDark,Tokens.ScrollAlphaRestLight);}
-        // Narrow pane colour mark: the pane colour pulled toward a neutral grey.
-        internal static Color PaneMark(Color c){if(SystemInformation.HighContrast)return SystemColors.Highlight;Color n=Hex(Tokens.PaneMarkNeutral);return Color.FromArgb((c.R+n.R)/2,(c.G+n.G)/2,(c.B+n.B)/2);}
+        internal static double Contrast(Color a,Color b){double x=Luminance(a),y=Luminance(b);return (Math.Max(x,y)+.05)/(Math.Min(x,y)+.05);}
+        // Pane identity on the header chip: an inactive chip is the quiet Address chip tinted toward
+        // the pane colour; its label stays Muted unless the tint drops it under the text contrast target.
+        internal static Color PaneChipFill(Color pane){return SystemInformation.HighContrast?SystemColors.Control:Mix(Address,pane,Pct(Tokens.MixPaneChipDark,Tokens.MixPaneChipLight));}
+        internal static Color PaneChipInk(Color fill){return SystemInformation.HighContrast?SystemColors.ControlText:Contrast(Muted,fill)>=Tokens.ContrastTarget?Muted:Text;}
+        // The 3 px stripe at the chip's left edge: the pane colour moved toward white (dark) or black (light)
+        // until it separates from the chip fill at the non-text 3:1 target (pastel orange on light needs it).
+        internal static Color PaneStripe(Color pane,Color fill){if(SystemInformation.HighContrast)return SystemColors.ControlText;Color c=Color.FromArgb(255,pane);for(int i=0;i<Tokens.ContrastSteps&&Contrast(c,fill)<Tokens.PaneStripeContrast;i++)c=Mix(c,IsDark?Color.White:Color.Black,Tokens.ContrastStep);return c;}
         // Owned-window body that sits between canvas and panel (Quick Drop chrome).
         internal static Color RaisedBackground{get{return Mix(Surface,Background,Tokens.MixRaisedBackground);}}
         // Pane identity colours offered by default and in the colour picker.
@@ -117,27 +124,22 @@ namespace ProjectExplorer
     }
     public sealed partial class ExplorerForm
     {
-        ChromeButton themeButton;ContextMenuStrip themeMenu;
         internal string CurrentTheme{get{return Palette.ThemeName;}}
-        void InitializeThemeChoice(TableLayoutPanel nav)
+        void InitializeThemeChoice()
         {
-            nav.ColumnCount=9;nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,Tokens.ThemeButtonWidth));
-            themeButton=MakeButton("다크 ▾",null,delegate{ShowThemeMenu();},"앱 테마");themeButton.Width=Tokens.ThemeButtonWidth-2;nav.Controls.Add(themeButton,8,0);
-            Disposed+=delegate{if(themeMenu!=null)themeMenu.Dispose();};ApplyAppTheme();
+            ApplyAppTheme();
         }
-        void ShowThemeMenu()
+        // Theme choices live in the toolbar's "..." menu (ShowMoreMenu).
+        void AddThemeItems(ContextMenuStrip menu)
         {
-            if(themeMenu==null)
+            foreach(string name in new[]{"dark","light"})
             {
-                themeMenu=new ContextMenuStrip{Renderer=new DarkMenuRenderer()};
-                foreach(string name in new[]{"dark","light"}){string selected=name;var item=themeMenu.Items.Add(name=="dark"?"다크":"라이트");item.Click+=delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)SetAppTheme(selected);});};}
-                // Advanced, off by default: project colour stays the accent unless chosen here.
-                themeMenu.Items.Add(new ToolStripSeparator());
-                var accentItem=themeMenu.Items.Add("Windows 강조색 사용");accentItem.AccessibleName="Windows 강조색을 프로젝트 강조색 대신 사용";
-                accentItem.Click+=delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)SetSystemAccent(!Palette.UseSystemAccent);});};
+                string selected=name;var item=new ToolStripMenuItem(name=="dark"?"다크 테마":"라이트 테마"){Checked=Palette.ThemeName==name};
+                item.Click+=delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)SetAppTheme(selected);});};menu.Items.Add(item);
             }
-            ((ToolStripMenuItem)themeMenu.Items[0]).Checked=Palette.IsDark;((ToolStripMenuItem)themeMenu.Items[1]).Checked=!Palette.IsDark;
-            var systemAccent=(ToolStripMenuItem)themeMenu.Items[3];systemAccent.Checked=Palette.UseSystemAccent;systemAccent.Enabled=Win11.CornersSupported&&!SystemInformation.HighContrast;themeMenu.Show(themeButton,new Point(0,themeButton.Height));
+            // Advanced, off by default: project colour stays the accent unless chosen here.
+            var accentItem=new ToolStripMenuItem("Windows 강조색 사용"){AccessibleName="Windows 강조색을 프로젝트 강조색 대신 사용",Checked=Palette.UseSystemAccent,Enabled=Win11.CornersSupported&&!SystemInformation.HighContrast};
+            accentItem.Click+=delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)SetSystemAccent(!Palette.UseSystemAccent);});};menu.Items.Add(accentItem);
         }
         internal bool UsesSystemAccent{get{return Palette.UseSystemAccent;}}
         internal void SetSystemAccent(bool on){Palette.UseSystemAccent=on;ApplyAppTheme();UpdateState();SavePaneSettings();if(IsHandleCreated)Native.RedrawWindow(Handle,IntPtr.Zero,IntPtr.Zero,0x585);}
@@ -146,17 +148,17 @@ namespace ProjectExplorer
         {
             inSidebar=inSidebar||c==sidebar;inCaption=inCaption||c==Caption;
             if(c is TabControl||c is TabPage){foreach(Control child in c.Controls)ThemeControl(child,inSidebar,inCaption);c.Invalidate();return;}
-            if(!(c is PanelDot)&&!(c is PaneColorLine)&&!(c is ExplorerPane))
+            if(!(c is PanelDot)&&!(c is ExplorerPane))
             {
                 if(c is Label)c.BackColor=Color.Transparent;
-                else c.BackColor=c==crumbs||c==address||c==addressBox||c==addressContent?Palette.Address:(inSidebar||inCaption||c is SplitContainer||c==workspace)?Palette.Background:Palette.Surface;
+                else c.BackColor=c==crumbs||c==address||c==addressBox||c==addressContent||c==addressEdit?Palette.Address:c==searchBox||c==searchText?Palette.Address:(inSidebar||inCaption||c is SplitContainer||c==workspace||OnCanvas(c))?Palette.Background:Palette.Surface;
             }
             c.ForeColor=c==metadata||c==subtitle||c==status||c.AccessibleName=="창 제목"||c is Label&&c.Font.SizeInPoints<=Tokens.FontCaption+.05F?Palette.Muted:Palette.Text;
             foreach(Control child in c.Controls)ThemeControl(child,inSidebar,inCaption);c.Invalidate();
         }
         void ApplyAppTheme()
         {
-            if(IsDisposed)return;SuspendLayout();try{ThemeControl(this,false,false);RecolorCrumbs();BackColor=Palette.Background;PaintPaneHeaders();if(themeButton!=null)themeButton.Text=Palette.IsDark?"다크 ▾":"라이트 ▾";}
+            if(IsDisposed)return;SuspendLayout();try{ThemeControl(this,false,false);RecolorCrumbs();BackColor=Palette.Background;PaintPaneHeaders();}
             finally{ResumeLayout(false);}
             foreach(var project in projects)foreach(var pane in project.Panes)foreach(TabPage page in pane.Tabs.TabPages){var host=page.Tag as ExplorerHost;if(host!=null&&!host.IsDisposed){page.BackColor=Palette.Surface;host.RefreshPaletteNow();}}
             if(sidebarScroll!=null)sidebarScroll.Update();ApplyDwmTheme();Invalidate(true);
@@ -176,6 +178,6 @@ namespace ProjectExplorer
         }
         bool frameApplied;
         protected override void OnHandleDestroyed(EventArgs e){frameApplied=false;base.OnHandleDestroyed(e);}
-        protected override void OnSystemColorsChanged(EventArgs e){base.OnSystemColorsChanged(e);if(themeButton!=null&&IsHandleCreated&&!IsDisposed)BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)ApplyAppTheme();});}
+        protected override void OnSystemColorsChanged(EventArgs e){base.OnSystemColorsChanged(e);if(moreButton!=null&&IsHandleCreated&&!IsDisposed)BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)ApplyAppTheme();});}
     }
 }

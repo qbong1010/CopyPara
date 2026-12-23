@@ -153,11 +153,17 @@ namespace ProjectExplorer
             if(args.Contains("--management-smoke")){await ManagementSmoke();return;}
             if(args.Contains("--actions-smoke")){await ActionsSmoke();return;}
             if(args.Contains("--workspace-smoke")){await WorkspaceSmoke(args);return;}
+            if(args.Contains("--taborder-smoke")){await TabOrderSmoke();return;}
+            if(args.Contains("--address-smoke")){await AddrSmoke();return;}
+            if(args.Contains("--vanish-smoke")){await VanishSmoke(args);return;}
             if(args.Contains("--theme-smoke")){await ThemeSmoke();return;}
+            if(args.Contains("--project-tabs-smoke")){await ProjectTabsSmoke();return;}
             if(args.Contains("--ui-round-capture")){await UiRoundCapture(args);return;}
+            if(args.Contains("--borderless-smoke")){await BorderlessSmoke(args);return;}
             if(args.Contains("--polish-smoke")){await PolishSmoke(Value(args,"--compare-path"));return;}
             if (args.Contains("--panels-smoke")) { await PanelsSmoke(); return; }
             if (args.Contains("--design-smoke")) { await DesignSmoke(); return; }
+            if (args.Contains("--clip-smoke")) { await ClipSmoke(); return; }
             if (args.Contains("--demo-smoke"))
             {
                 string demo = Program.CreateDemo();
@@ -165,6 +171,7 @@ namespace ProjectExplorer
                 bool populated = await Until(delegate { return demoHost.ItemCount(false) == 5; }, 7000);
                 Check("double_click_demo_fixture", populated && File.Exists(Path.Combine(demo, "Rename", "rename-me.txt")) && Directory.Exists(Path.Combine(demo, "PasteTarget")), demo);
                 CaptureWindow();
+                await SidebarPinSmoke();
                 return;
             }
             string memoryOnly = Value(args, "--memory-only");
@@ -345,7 +352,7 @@ namespace ProjectExplorer
             await Until(delegate {return first.ItemCount(false)==3;},3000);
             first.FocusView(); first.SelectIndex(1,false); await Task.Delay(350);
             Check("native_dark_list_found",first.ListWindow!=IntPtr.Zero,new {theme=first.ThemeStatus,list=first.ListWindow.ToInt64()});
-            Check("native_dark_background_color",Native.SendMessage(first.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32()==0x1F1B18,Native.SendMessage(first.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32());
+            Check("native_dark_background_color",Native.SendMessage(first.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32()==DarkListColor,Native.SendMessage(first.ListWindow,0x1000,IntPtr.Zero,IntPtr.Zero).ToInt32());
             CaptureWindow("분할판_1개_자세히_선택");
             Check("theme_diagnostics",true,first.ThemeDiagnostics);
             form.SetView(1); await Task.Delay(250); first.SelectIndex(1,false); await Task.Delay(250); CaptureWindow("분할판_1개_아이콘_선택");
@@ -416,6 +423,19 @@ namespace ProjectExplorer
             form.SetActivePane(0,true); first.SelectIndex(1,false); await Task.Delay(250); CaptureWindow("분할판_4개_최종_선택");
         }
 
+        static async Task ListFilterChecks(ExplorerHost host, string folder)
+        {
+            string[] before = Directory.GetFileSystemEntries(folder).OrderBy(p => p).ToArray(); int all = host.ItemCount(false);
+            string wanted = Path.GetFileName(before[0]);
+            form.HandleShortcut(Keys.Control | Keys.F);
+            var focused = Descendants(form).OfType<SearchField>().First();
+            Check("search_ctrl_f_focuses_field", focused.Input.Focused, focused.Input.Focused);
+            form.SearchQuery = wanted; form.ApplyFilterNow(); await Task.Delay(250);
+            Check("search_filters_current_folder", all > 1 && host.ItemCount(false) == 1 && (form.FilterStatus ?? "").Contains("1 / "), new { all = all, shown = host.ItemCount(false), query = wanted, status = form.FilterStatus });
+            Check("search_keeps_files", Directory.GetFileSystemEntries(folder).OrderBy(p => p).SequenceEqual(before), before.Length);
+            form.ClearSearch();
+            Check("search_clear_restores_items", await Until(delegate { return host.ItemCount(false) == all; }, 3000), new { all = all, shown = host.ItemCount(false) });
+        }
         static void ClickButton(string name)
         {
             Button button = Descendants(form).OfType<Button>().First(b => b.AccessibleName == name || b.Text == name);
@@ -492,13 +512,17 @@ namespace ProjectExplorer
             host = form.ActiveHost;
             before = host.CompleteCount;
             form.NavigateAddress(demo); await At(host, demo, before);
-            ClickButton("새로 고침 (F5)");
+            // Refresh left the toolbar for the "..." menu; F5 is the contract that stays.
+            Check("design_refresh_f5_shortcut", form.HandleShortcut(Keys.F5), "F5 handled");
             await Task.Delay(700); // Let the native refresh finish before testing a new selection.
             await Until(delegate { return host.ItemCount(false) == 7; }, 2000);
             host.SelectIndex(4, false); form.UpdateState();
             Check("design_selection_metadata", await Until(delegate { return form.MetadataText.Contains("수정"); }, 2000), new { name = form.SelectionText, metadata = form.MetadataText });
+            // Toolbar search: a name filter over the current folder that hides rows and never touches files.
+            await ListFilterChecks(host, demo);
             form.ClientSize = new System.Drawing.Size(800, 620); await Task.Delay(250); CaptureWindow("디자인판_좁은폭_100");
             Check("design_narrow_layout", form.ActiveHost.Width > 400 && form.ActiveHost.Height > 220, new { hostWidth = host.Width, hostHeight = host.Height });
+            await PaneHeaderChecks();
             form.ClientSize = new System.Drawing.Size(1180, 754);
             // Synthetic control scaling exercises layout without changing the desktop's display settings.
             form.AutoScaleMode = AutoScaleMode.None;

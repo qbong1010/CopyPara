@@ -34,11 +34,11 @@ namespace ProjectExplorer
     }
     [ComVisible(true),ClassInterface(ClassInterfaceType.None)]internal sealed class AppOperationSink:IAppOperationSink
     {
-        internal Action<IFileShellItem,IFileShellItem,int> Moved;
+        internal Action<bool,IFileShellItem,IFileShellItem,int> Done;
         public int StartOperations(){return 0;}public int FinishOperations(int result){return 0;}
         public int PreRenameItem(uint f,IFileShellItem i,string n){return 0;}public int PostRenameItem(uint f,IFileShellItem i,string n,int r,IFileShellItem c){return 0;}
-        public int PreMoveItem(uint f,IFileShellItem i,IFileShellItem d,string n){return 0;}public int PostMoveItem(uint f,IFileShellItem i,IFileShellItem d,string n,int r,IFileShellItem c){if(Moved!=null)Moved(i,c,r);return 0;}
-        public int PreCopyItem(uint f,IFileShellItem i,IFileShellItem d,string n){return 0;}public int PostCopyItem(uint f,IFileShellItem i,IFileShellItem d,string n,int r,IFileShellItem c){return 0;}
+        public int PreMoveItem(uint f,IFileShellItem i,IFileShellItem d,string n){return 0;}public int PostMoveItem(uint f,IFileShellItem i,IFileShellItem d,string n,int r,IFileShellItem c){if(Done!=null)Done(true,i,c,r);return 0;}
+        public int PreCopyItem(uint f,IFileShellItem i,IFileShellItem d,string n){return 0;}public int PostCopyItem(uint f,IFileShellItem i,IFileShellItem d,string n,int r,IFileShellItem c){if(Done!=null)Done(false,i,c,r);return 0;}
         public int PreDeleteItem(uint f,IFileShellItem i){return 0;}public int PostDeleteItem(uint f,IFileShellItem i,int r,IFileShellItem c){return 0;}
         public int PreNewItem(uint f,IFileShellItem d,string n){return 0;}public int PostNewItem(uint f,IFileShellItem d,string n,string t,uint a,int r,IFileShellItem c){return 0;}
         public int UpdateProgress(uint t,uint d){return 0;}public int ResetTimer(){return 0;}public int PauseTimer(){return 0;}public int ResumeTimer(){return 0;}

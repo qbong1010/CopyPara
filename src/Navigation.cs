@@ -91,7 +91,7 @@ namespace ProjectExplorer
     public sealed partial class ExplorerHost
     {
         internal bool CanInteract {get{return initialized&&!stopping&&!Disposing&&!IsDisposed&&!ClosingOwner&&!IsBusy&&CompleteCount>0&&string.IsNullOrEmpty(LoadStatus);}}
-        internal void RetryNavigation(){Navigate(requestedPath);}
+        internal void RetryNavigation(){MarkReopen();Navigate(requestedPath);}
         internal static int LiveComBrowsers;
         internal bool IsBusy {get;private set;}
         internal bool HasEditWindow {get{return ListWindow!=IntPtr.Zero&&Native.FindWindowEx(ListWindow,IntPtr.Zero,"Edit",null)!=IntPtr.Zero;}}
@@ -117,13 +117,19 @@ namespace ProjectExplorer
             {
                 loadPanel=new Panel{Dock=DockStyle.Fill,BackColor=Palette.Surface};
                 var label=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Palette.Muted,Padding=new Padding(20)};
-                var button=new ChromeButton("다시 시도",null){Dock=DockStyle.Bottom,Height=38};button.Click+=delegate{Navigate(requestedPath);};loadPanel.Controls.Add(label);loadPanel.Controls.Add(button);Controls.Add(loadPanel);
+                var button=new ChromeButton("다시 시도",null){Dock=DockStyle.Bottom,Height=38};button.Click+=delegate{RetryNavigation();};loadPanel.Controls.Add(label);loadPanel.Controls.Add(button);Controls.Add(loadPanel);
             }
             loadPanel.BackColor=Palette.Surface;loadPanel.Controls[0].Text=text;loadPanel.Controls[0].ForeColor=Palette.Muted;loadPanel.Controls[1].Visible=retry;loadPanel.Visible=true;loadPanel.BringToFront();
         }
-        async void BeginNavigation(string path,bool fromTravel=false)
+        // ExplorerBrowser refuses BrowseToIDList with ERROR_BUSY while an earlier navigation is
+        // still pending (a Quick Drop closed during a large folder load and reopened elsewhere).
+        // Retry the newest request briefly instead of reporting a failed folder.
+        const int BusyHr=unchecked((int)0x800700AA),BusyRetries=40,BusyDelayMs=50;
+        async void BeginNavigation(string path,bool fromTravel=false,int busyRetry=0)
         {
+            bool retryBusy=false;
             if(!fromTravel){if(pendingTravelFrom>=0)travelIndex=pendingTravelFrom;pendingTravelFrom=-1;savedTravel=false;}else savedTravel=true;
+            if(announcePath!=null&&!string.Equals((path??"").TrimEnd('\\'),announcePath.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))announcePath=null;
             int generation=++navigationGeneration;requestedPath=path??"";expectedPath=requestedPath;IsBusy=true;navigationTime=Stopwatch.StartNew();FirstFilePaintMs=-1;FirstNamePaintMs=-1;
             ShowLoadMessage("폴더를 여는 중…\r\n"+requestedPath+"\r\n다른 프로젝트로 이동할 수 있습니다.",false);Changed();
             var watch=Stopwatch.StartNew();
@@ -146,14 +152,20 @@ namespace ProjectExplorer
                     if(stopping||ClosingOwner||Disposing||IsDisposed||generation!=navigationGeneration||!initialized||browser==null)return;
                     expectedPath=Native.PathFromPidl(parsed.Pidl);
                     if(stopping||ClosingOwner||Disposing||IsDisposed||generation!=navigationGeneration||!initialized||browser==null)return;
-                    watch.Restart();NavigateRequests++;LastNavigationHr=browser.BrowseToIDList(parsed.Pidl,0);LastBrowseMs=watch.Elapsed.TotalMilliseconds;Native.Check(LastNavigationHr);
+                    watch.Restart();NavigateRequests++;LastNavigationHr=browser.BrowseToIDList(parsed.Pidl,0);LastBrowseMs=watch.Elapsed.TotalMilliseconds;
+                    if(LastNavigationHr==BusyHr&&busyRetry<BusyRetries)retryBusy=true;else Native.Check(LastNavigationHr);
                     }
                 }
             }
             catch(Exception ex)
             {
                 if(stopping||ClosingOwner||Disposing||IsDisposed||generation!=navigationGeneration)return;
-                LastNavigationHr=Marshal.GetHRForException(ex);FailedCount++;TravelFailed();ShowLoadMessage("폴더를 열지 못했습니다.\r\n"+requestedPath+"\r\n"+ex.Message+"\r\n다시 시도하거나 다른 프로젝트를 선택하세요.",true);Changed();
+                announcePath=null;LastNavigationHr=Marshal.GetHRForException(ex);FailedCount++;TravelFailed();ShowLoadMessage("폴더를 열지 못했습니다.\r\n"+requestedPath+"\r\n"+ex.Message+"\r\n다시 시도하거나 다른 프로젝트를 선택하세요.",true);Changed();
+            }
+            if(retryBusy)
+            {
+                await Task.Delay(BusyDelayMs);
+                if(!stopping&&!ClosingOwner&&!Disposing&&!IsDisposed&&generation==navigationGeneration)BeginNavigation(path,fromTravel,busyRetry+1);
             }
         }
         static void ReleaseLate(Task<ParsedFolder> parse){parse.ContinueWith(t=>{if(t.Status==TaskStatus.RanToCompletion)t.Result.Dispose();else if(t.IsFaulted){var ignored=t.Exception;}},TaskScheduler.Default);}
@@ -164,6 +176,7 @@ namespace ProjectExplorer
         }
         void NavigationCompleted()
         {
+            CheckAnnounce();
             expectedPath=null;IsBusy=false;LastCompleteMs=navigationTime==null?0:navigationTime.Elapsed.TotalMilliseconds;LoadStatus="";if(loadPanel!=null)loadPanel.Visible=false;
             if(RestoreSnapshot!=null)
             {

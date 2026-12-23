@@ -53,12 +53,12 @@ namespace ProjectExplorer
         {
             if(actionDock==null||!status.IsHandleCreated)return;
             Rectangle footer=RectangleToClient(status.RectangleToScreen(status.ClientRectangle));int width=Math.Min(450,Math.Max(300,footer.Width-24));
-            actionDock.SetBounds(footer.Left+(footer.Width-width)/2,footer.Top+1,width,Math.Max(24,footer.Height-2));actionDock.BringToFront();
+            actionDock.SetBounds(footer.Left+Tokens.Space12,footer.Top+1,width,Math.Max(24,footer.Height-2));actionDock.BringToFront();status.ReserveLeft=actionDock.Visible?actionDock.Right-footer.Left:0;
             actionDock.BackColor=Palette.Address;dockScope.ForeColor=Palette.Text;
             foreach(Control c in actionDock.Controls){c.BackColor=Palette.Address;c.ForeColor=Palette.Text;c.Invalidate();}
             if(actionDock.Visible&&notice.Length==0)status.Text="";
         }
-        void HideActionDock(){if(actionDock!=null)actionDock.Hide();dockSnapshot=null;dockKey="";dockGeneration++;}
+        void HideActionDock(){if(actionDock!=null)actionDock.Hide();status.ReserveLeft=0;dockSnapshot=null;dockKey="";dockGeneration++;}
         async void UpdateActionDock(ExplorerHost host)
         {
             if(actionDock==null)return;
@@ -68,7 +68,7 @@ namespace ProjectExplorer
             if(paths.Length==0){HideActionDock();return;}
             string selectionId=CurrentProjectId+"|"+activePane+"|"+host.InstanceId+"|"+string.Join("\0",paths);
             if(selectionId==dockKey){if(dockSnapshot!=null)PlaceActionDock();return;}
-            actionDock.Hide();dockSnapshot=null;dockKey=selectionId;int ticket=++dockGeneration;
+            actionDock.Hide();status.ReserveLeft=0;dockSnapshot=null;dockKey=selectionId;int ticket=++dockGeneration;
             var snapshot=new FileScope(CurrentProjectId,ProjectName,CurrentPath(),panes[activePane].PaneName,paths);
             // Stat only a changed selection, off the UI thread. No folder enumeration,
             // watchers, metadata lookup or work in inactive projects/panes.
@@ -76,7 +76,7 @@ namespace ProjectExplorer
             if(IsDisposed||ticket!=dockGeneration||host!=ActiveHost||host.HasEditWindow||!Visible||WindowState==FormWindowState.Minimized)return;
             if(files.Length==0)return;
             dockSnapshot=new FileScope(snapshot.ProjectId,snapshot.ProjectName,snapshot.ProjectPath,snapshot.PaneName,files);dockScope.Text=files.Length+"개 파일 · "+snapshot.PaneName;tips.SetToolTip(dockScope,dockSnapshot.Summary+"\r\n"+string.Join("\r\n",files));
-            PlaceActionDock();actionDock.Show();actionDock.BringToFront();if(notice.Length==0)status.Text="";
+            PlaceActionDock();actionDock.Show();actionDock.BringToFront();PlaceActionDock();if(notice.Length==0)status.Text="";
         }
         void ShowPrintConfirmation(FileScope scope)
         {if(quickDrop!=null)quickDrop.Dismiss();using(var dialog=new PrintConfirmation(scope))dialog.ShowDialog(this);}

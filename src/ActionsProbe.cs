@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -127,6 +127,18 @@ namespace ProjectExplorer
             string large=Path.Combine(root,"QuickLarge");Directory.CreateDirectory(large);for(int i=0;i<405;i++)File.WriteAllText(Path.Combine(large,i+".txt"),"fixture");
             var limited=QuickDropWindow.ReadFolder(large,CancellationToken.None);Check("quick_bounded_400",limited.Files.Count==400&&limited.Limited,limited.Files.Count);
             form.OpenQuickDrop("downloads",large);form.QuickDrop.Dismiss();form.OpenQuickDrop("downloads",folder);await Until(()=>!form.QuickDrop.Loading,8000);Check("quick_stale_open_close",form.QuickDrop.Files.ItemCount(false)==97&&form.QuickDrop.FolderPath==folder,form.QuickDrop.Files.ItemCount(false));
+            // The large folder's Shell navigation has really started before the close; the reopen must wait for its own folder.
+            form.QuickDrop.Dismiss();form.OpenQuickDrop("downloads",large);await Until(()=>form.QuickDrop.Files.IsBusy||form.QuickDrop.Files.LocationPath==large,4000);form.QuickDrop.Dismiss();form.OpenQuickDrop("downloads",folder);
+            bool coveredAtOpen=form.QuickDrop.Covered&&!form.QuickDrop.Interactive&&form.QuickDrop.Loading;form.QuickDrop.StartSelectionDrag();bool noEarlyDrag=!form.QuickDrop.IsDragging;
+            await Until(()=>!form.QuickDrop.Loading,8000);Check("quick_stale_started_navigation",coveredAtOpen&&noEarlyDrag&&!form.QuickDrop.Covered&&form.QuickDrop.Interactive&&form.QuickDrop.Files.ItemCount(false)==97&&QuickDropWindow.NormalizePath(form.QuickDrop.FolderPath)==QuickDropWindow.NormalizePath(folder),new{coveredAtOpen=coveredAtOpen,noEarlyDrag=noEarlyDrag,items=form.QuickDrop.Files.ItemCount(false),path=form.QuickDrop.FolderPath});
+            foreach(string theme in new[]{"light","dark"})
+            {
+                // Evidence frame: the large folder fully shown, closed, then another folder opened; captured at 0 s.
+                form.SetAppTheme(theme);form.QuickDrop.Dismiss();form.OpenQuickDrop("downloads",large);await Until(()=>form.QuickDrop.Files.CanInteract&&form.QuickDrop.Files.LocationPath==large&&form.QuickDrop.Files.ItemCount(false)>=400,8000);
+                form.QuickDrop.Dismiss();form.OpenQuickDrop("downloads",folder);bool coveredNow=form.QuickDrop.Covered&&!form.QuickDrop.Interactive;form.QuickDrop.StartSelectionDrag();bool idle=!form.QuickDrop.IsDragging;CaptureActions(form.QuickDrop,theme+"_큰폴더_닫고_재열기_0초");
+                await Until(()=>!form.QuickDrop.Loading,8000);Check("quick_reopen_after_large_"+theme,coveredNow&&idle&&form.QuickDrop.Interactive&&form.QuickDrop.Files.ItemCount(false)==97&&form.QuickDrop.FolderPath==folder,new{coveredNow=coveredNow,items=form.QuickDrop.Files.ItemCount(false),path=form.QuickDrop.FolderPath});
+            }
+            Check("quick_path_normalize",QuickDropWindow.NormalizePath(folder+"\\")==QuickDropWindow.NormalizePath(folder.ToLowerInvariant())&&QuickDropWindow.NormalizePath("%TEMP%")==QuickDropWindow.NormalizePath(Path.GetTempPath()),QuickDropWindow.NormalizePath(folder));
             var popup=form.QuickDrop;string source=Directory.GetFiles(popup.FolderPath).First();
             var data=new DataObject(DataFormats.FileDrop,new[]{source});data.SetData("Preferred DropEffect",new MemoryStream(BitConverter.GetBytes(1)));
             IntPtr dragSourceHwnd=popup.Files.Handle;
@@ -207,6 +219,9 @@ namespace ProjectExplorer
             form.Size=new Size(800,620);form.SetActivePane(0,true);host=form.ActiveHost;for(int i=0;i<host.ItemCount(false);i++){host.SelectIndex(i,false);if(host.SelectedPaths().Any(File.Exists))break;}form.UpdateState();await Until(()=>form.DockVisible,4000);CaptureActions(null,"좁은폭_파일선택_액션바");Check("dock_narrow_file_visible",form.DockVisible&&form.DockSnapshot.Files.All(File.Exists),form.DockVisible);form.Size=new Size(1280,860);await Task.Delay(180);
             await OpenPanes(4);form.SetActivePane(0,true);var restoreWindows=Enumerable.Range(0,4).Select(i=>form.Pane(i).ActiveHost.ViewWindow()).ToArray();form.Hide();await ActionsResource("actions_4_views_after_hidden");form.Show();await Task.Delay(200);Check("actions_restore_views",Enumerable.Range(0,4).All(i=>form.Pane(i).ActiveHost.ViewWindow()==restoreWindows[i]),form.LiveBrowserCount);
             for(int i=0;i<12;i++){form.OpenQuickDrop("downloads",folder);await Until(()=>!popup.Loading,6000);popup.Dismiss();}form.Hide();await ActionsResource("actions_4_views_12_popovers_hidden");form.Show();
+            // Restore-open policy (local panes only, focus kept) runs here: the workspace smoke is near the 180 s isolated limit.
+            string restoreFolder=Path.Combine(root,"복원_로컬1");Directory.CreateDirectory(restoreFolder);for(int i=0;i<40;i++)File.WriteAllText(Path.Combine(restoreFolder,i.ToString("D2")+"_복원.txt"),"Disposable restore fixture.");
+            await RestoreLocalOnly(form.CreateProject("복원 · 로컬만 자동 열기",restoreFolder,Color.SeaGreen.ToArgb()),restoreFolder);
         }
     }
 }

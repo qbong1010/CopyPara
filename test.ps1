@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('All', 'Full', 'Memory', 'Demo', 'Design', 'Panels', 'Polish', 'Theme', 'Workspaces', 'Actions', 'Management', 'Subscriptions', 'Feedback', 'Tokens')][string]$Mode = 'All',
+    [ValidateSet('All', 'Full', 'Memory', 'Demo', 'Design', 'Panels', 'Polish', 'Theme', 'Workspaces', 'Actions', 'Management', 'Subscriptions', 'Feedback', 'Tokens', 'Borderless', 'Tabs', 'Address', 'Vanish')][string]$Mode = 'All',
     [switch]$IncludeNetwork,
     [string]$ComparisonPath,
     [switch]$SkipBuild,
@@ -54,7 +54,7 @@ if ($Mode -eq 'All' -or $Mode -eq 'Memory') {
     foreach ($count in @(1, 4, 10)) { Invoke-ExplorerProbe ('memory' + $count) @('--memory-only', [string]$count) }
 }
 if ($Mode -eq 'All' -or $Mode -eq 'Demo') { Invoke-ExplorerProbe 'demo' @('--demo-smoke') }
-if ($Mode -eq 'All' -or $Mode -eq 'Design') { Invoke-ExplorerProbe 'design' @('--design-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Design') { Invoke-ExplorerProbe 'design' @('--design-smoke'); Invoke-ExplorerProbe 'design_clip' @('--clip-smoke') }
 if ($Mode -eq 'All' -or $Mode -eq 'Panels') { Invoke-ExplorerProbe 'panels' @('--panels-smoke') }
 if ($Mode -eq 'All' -or $Mode -eq 'Polish') {
     $polishArguments = @('--polish-smoke')
@@ -63,7 +63,11 @@ if ($Mode -eq 'All' -or $Mode -eq 'Polish') {
 }
 
 if ($Mode -eq 'All' -or $Mode -eq 'Theme') { Invoke-ExplorerProbe 'theme' @('--theme-smoke') }
-if ($Mode -eq 'All' -or $Mode -eq 'Workspaces') { Invoke-ExplorerProbe 'workspaces' @('--workspace-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Tabs') { Invoke-ExplorerProbe 'tabs' @('--project-tabs-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Address') { Invoke-ExplorerProbe 'address' @('--address-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Vanish') { Invoke-ExplorerProbe 'vanish' @('--vanish-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Borderless') { Invoke-ExplorerProbe 'borderless' @('--borderless-smoke') }
+if ($Mode -eq 'All' -or $Mode -eq 'Workspaces') { Invoke-ExplorerProbe 'workspaces' @('--workspace-smoke'); Invoke-ExplorerProbe 'taborder' @('--taborder-smoke') }
 if ($Mode -eq 'All' -or $Mode -eq 'Actions') { Invoke-ExplorerProbe 'actions' @('--actions-smoke') }
 
 if ($Mode -eq 'All' -or $Mode -eq 'Management') { Invoke-ExplorerProbe 'management' @('--management-smoke') }

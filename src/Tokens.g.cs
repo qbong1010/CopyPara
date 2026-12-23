@@ -10,34 +10,36 @@ namespace ProjectExplorer
         // colors.dark (0xRRGGBB)
         internal static class Dark
         {
-            internal const int Background=0x111315;
-            internal const int Surface=0x181B1F;
-            internal const int Address=0x20242A;
-            internal const int Hover=0x23282E;
-            internal const int Line=0x2B3037;
+            internal const int Background=0x1F2124;
+            internal const int Surface=0x2A2D31;
+            internal const int Address=0x34383D;
+            internal const int Hover=0x3A3F45;
+            internal const int Line=0x3B4046;
             internal const int Text=0xE6EAEE;
-            internal const int Muted=0x9CA7B4;
-            internal const int Accent=0x8CCBAF;
-            internal const int SelectionInactive=0x2D353E;
-            internal const int SelectionIdleEdge=0x495561;
-            internal const int PanelActiveHead=0x23282F;
+            internal const int Muted=0xA3AEBA;
+            internal const int Accent=0x86B4FF;
+            internal const int SelectionInactive=0x3C434C;
+            internal const int SelectionIdleEdge=0x5D6874;
             internal const int ScrollInk=0xFFFFFF;
+            internal const int SidebarSelected=0x32373E;
+            internal const int CardLine=0x41474F;
         }
         // colors.light (0xRRGGBB)
         internal static class Light
         {
-            internal const int Background=0xF0F2F5;
+            internal const int Background=0xF4F6F9;
             internal const int Surface=0xFFFFFF;
-            internal const int Address=0xF0F2F5;
+            internal const int Address=0xEEF1F6;
             internal const int Hover=0xEDF0F4;
-            internal const int Line=0xDCE1E7;
-            internal const int Text=0x232D38;
-            internal const int Muted=0x576577;
-            internal const int Accent=0x376759;
+            internal const int Line=0xD7DEE7;
+            internal const int Text=0x1C2531;
+            internal const int Muted=0x556274;
+            internal const int Accent=0x2563EB;
             internal const int SelectionInactive=0xE8EDF2;
             internal const int SelectionIdleEdge=0x9EAEBB;
-            internal const int PanelActiveHead=0xE8EEF3;
             internal const int ScrollInk=0x182836;
+            internal const int SidebarSelected=0xE7ECF3;
+            internal const int CardLine=0xCBD4E0;
         }
         // groups.mix (int)
         internal const int MixSelectedDark=14;
@@ -50,22 +52,23 @@ namespace ProjectExplorer
         internal const int MixSelectionActiveDark=32;
         internal const int MixSelectionActiveLight=19;
         internal const int MixRaisedBackground=35;
-        internal const int MixChip=13;
+        internal const int MixChip=9;
+        internal const int MixPaneChipDark=24;
+        internal const int MixPaneChipLight=16;
         internal const int MixQuietIcon=60;
+        internal const int MixFaintIcon=70;
         internal const int ContrastStep=12;
         internal const int ContrastSteps=18;
         // groups.contrast (double)
         internal const double ContrastTarget=4.5;
+        internal const double PaneStripeContrast=3.0;
         // groups.pane (color)
-        internal const int ProjectDefault=0x7CC0AA;
-        internal const int PaneMarkNeutral=0x555A5F;
+        internal const int ProjectDefault=0x4C8DF5;
         internal const int Pane1=0x7CC0AA;
         internal const int Pane2=0x8AB2DF;
         internal const int Pane3=0xD6AC75;
         internal const int Pane4=0xB899D3;
         // groups.alpha (int)
-        internal const int ShadowAlphaDark=34;
-        internal const int ShadowAlphaLight=12;
         internal const int ScrollAlphaRestDark=46;
         internal const int ScrollAlphaRestLight=70;
         internal const int ScrollAlphaHotDark=97;
@@ -79,24 +82,25 @@ namespace ProjectExplorer
         internal const int Space12=12;
         internal const int Space16=16;
         internal const int Space20=20;
-        internal const int PaneGap=8;
+        internal const int PaneGap=10;
         // groups.radius (float)
-        internal const float RadiusPane=10f;
+        internal const float RadiusPane=12f;
         internal const float RadiusMenu=8f;
-        internal const float RadiusControl=6f;
+        internal const float RadiusControl=8f;
         internal const float RadiusItem=5f;
         internal const float RadiusBadge=4f;
         internal const float RadiusThumb=3f;
         internal const float PaneClipInset=3f;
         // groups.stroke (float)
         internal const float Hairline=1f;
-        internal const float ActiveRing=1.5f;
         internal const float QuickDropRing=1.2f;
+        internal const float CardRing=1.5f;
         // groups.font (float)
-        internal const float FontBody=9.75f;
-        internal const float FontCaption=8.25f;
-        internal const float FontSection=8.25f;
-        internal const float FontChip=7.5f;
+        internal const float FontBody=10.5f;
+        internal const float FontCaption=9f;
+        internal const float FontSection=10.5f;
+        internal const float FontChip=8.25f;
+        internal const float FontSmall=8.25f;
         internal const float FontEmpty=11f;
         internal const float FontBrand=12f;
         internal const float FontTitle=16f;
@@ -111,10 +115,10 @@ namespace ProjectExplorer
         internal const int ActionDraftWidth=144;
         internal const int ToolCaptionHeight=32;
         internal const int StatusHeight=31;
-        internal const int SidebarWidth=210;
+        internal const int SidebarWidth=214;
         internal const int SidebarCollapsedWidth=58;
         internal const int PlaceHeight=34;
-        internal const int PlaceWidth=180;
+        internal const int PlaceWidth=190;
         internal const int PlaceCollapsedWidth=40;
         internal const int PlaceGap=1;
         internal const int SectionHeight=35;
@@ -126,14 +130,22 @@ namespace ProjectExplorer
         internal const int ControlHeight=34;
         internal const int IconTextInset=38;
         internal const int ToolButton=32;
-        internal const int NavHeight=56;
+        internal const int NavHeight=52;
         internal const int NavTargetWidth=64;
         internal const int PaneGridSize=28;
         internal const int LayoutButtonWidth=26;
         internal const int ViewToolColumn=34;
         internal const int ViewToolWidth=32;
         internal const int SidebarToggleWidth=36;
-        internal const int ThemeButtonWidth=88;
+        internal const int SegmentWidth=30;
+        internal const int SegmentHeight=32;
+        internal const int SearchWidth=168;
+        internal const int ToolbarCompactWidth=775;
+        internal const int ScopeChipMinAddress=440;
+        internal const int SidebarIndent=12;
+        internal const int DriveUsageHeight=8;
+        internal const int UsageBarHeight=4;
+        internal const int StatusGap=14;
         internal const int AddressHeight=34;
         internal const int AddressEditWidth=28;
         internal const int ScopeChipWidth=72;
@@ -144,7 +156,9 @@ namespace ProjectExplorer
         internal const int CrumbTextPad=18;
         internal const int CrumbChevron=12;
         internal const int PaneHeaderHeight=43;
-        internal const int PaneChipColumn=34;
+        internal const int PaneChipColumn=40;
+        internal const int PaneStripeWidth=3;
+        internal const int PaneStripMinWidth=220;
         internal const int PaneConfigureWidth=34;
         internal const int PaneAssistantWidth=30;
         internal const int PaneMinWidth=180;
@@ -162,24 +176,26 @@ namespace ProjectExplorer
         internal const int WaitingKeyHeight=20;
         // groups.padding (padding)
         internal static readonly Padding NavPadding=new Padding(12,8,12,8);
-        internal static readonly Padding ProjectBarPadding=new Padding(12,3,10,0);
+        internal static readonly Padding ProjectBarPadding=new Padding(10,3,10,0);
         internal static readonly Padding CaptionTitlePadding=new Padding(10,0,0,0);
         internal static readonly Padding ActionDockPadding=new Padding(6,1,6,1);
         internal static readonly Padding ActionScopePadding=new Padding(12,0,0,0);
         internal static readonly Padding AddressMargin=new Padding(6,3,6,3);
         internal static readonly Padding AddressPadding=new Padding(5,4,5,4);
-        internal static readonly Padding PaneHeaderPadding=new Padding(8,0,4,1);
+        internal static readonly Padding PaneHeaderPadding=new Padding(10,0,6,1);
+        internal static readonly Padding WorkspaceMargin=new Padding(10,0,10,4);
+        internal static readonly Padding SearchPadding=new Padding(8,0,6,0);
         internal static readonly Padding StatusPadding=new Padding(16,1,12,0);
-        internal static readonly Padding SidebarPadding=new Padding(14,14,12,12);
+        internal static readonly Padding SidebarPadding=new Padding(10,14,10,12);
         internal static readonly Padding SidebarCollapsedPadding=new Padding(7,7,7,12);
         internal static readonly Padding SectionMargin=new Padding(0,7,0,4);
-        internal static readonly Padding PaneChipPadding=new Padding(5,2,5,2);
+        internal static readonly Padding PaneChipPadding=new Padding(8,3,8,3);
         // groups.icon (int)
         internal const int IconSize=18;
         internal const int IconSmall=14;
         internal const int IconAdd=20;
         internal const int DriveBadge=11;
-        // groups.shadow (int)
-        internal const int ShadowOffset=1;
+        // groups.text (int)
+        internal const int PaneChipNameMax=10;
     }
 }

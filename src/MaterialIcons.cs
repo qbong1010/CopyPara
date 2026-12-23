@@ -22,7 +22,9 @@ namespace ProjectExplorer
             { "grid_view", 0xe9b0 }, { "view_list", 0xe8ef }, { "description", 0xe873 },
             { "push_pin", 0xf10d }, { "desktop_windows", 0xe30c }, { "storage", 0xe1db },
             { "lan", 0xeb2f }, { "add", 0xe145 }, { "close", 0xe5cd }, { "more_horiz", 0xe5d3 },
-            { "chevron_left", 0xe5cb }, { "chevron_right", 0xe5cc }, { "expand_more",0xe5cf }, { "chat",0xe0b7 }, { "edit",0xe3c9 }
+            { "chevron_left", 0xe5cb }, { "chevron_right", 0xe5cc }, { "expand_more",0xe5cf }, { "chat",0xe0b7 }, { "search",0xe8b6 }, { "light_mode",0xe518 }, { "dark_mode",0xe51c }, { "edit",0xe3c9 },
+            // No Segoe Fluent/MDL2 equivalent: UiIcons falls back to this embedded glyph on every Windows.
+            { "auto_awesome",0xe65f }
         };
         static MaterialIcons()
         {

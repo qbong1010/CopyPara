@@ -6,7 +6,8 @@ namespace ProjectExplorer
 {
     internal sealed class ActionDockSurface:Panel
     {
-        internal ActionDockSurface(){Layout+=delegate{RoundedSurface.ClipChildren(this,Height/2f,1);};SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);}
+        internal ActionDockSurface(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);}
+        protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);RoundedSurface.ClipChildren(this,Height/2f,1);}
         protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Width>2&&Height>2){var old=Region;using(var p=Palette.Round(new RectangleF(0,0,Width,Height),Height/2f))Region=new Region(p);if(old!=null)old.Dispose();}}
         protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Palette.Address);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;using(var p=Palette.Round(new RectangleF(.5f,.5f,Width-1,Height-1),Height/2f))using(var pen=new Pen(Palette.PanelEdge))e.Graphics.DrawPath(pen,p);}
     }

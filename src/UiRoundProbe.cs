@@ -95,7 +95,7 @@ namespace ProjectExplorer
                 var crumbHost=typeof(ExplorerForm).GetField("crumbs",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form) as Control;var crumbButtons=crumbHost.Controls.OfType<ChromeButton>().Where(b=>b.AccessibleName!="상위 폴더 목록").ToArray();
                 Check("ui_round_crumb_colors_after_theme_"+theme,crumbButtons.Length>0&&crumbButtons.Last().ForeColor==Palette.ProjectAccent&&crumbButtons.Take(crumbButtons.Length-1).All(b=>b.ForeColor==Palette.Muted),crumbButtons.Select(b=>b.Text+"="+b.ForeColor.Name).ToArray());
                 UiShot(form.Handle,form.Width,form.Height,theme+"_메인4분할");UiDwm(theme+"_main",form.Handle,2);
-                await UiMenu("ShowThemeMenu",theme+"_메뉴_테마");
+                await UiMenu("ShowMoreMenu",theme+"_메뉴_더보기");
                 await UiMenu("ShowLayoutMenu",theme+"_메뉴_분할");
                 form.SetPaneCount(2);await Task.Delay(200);form.SetActivePane(0,true);var extra=form.AddTab(Path.Combine(folder,uiPanes[1]));await Until(()=>extra.CompleteCount>0,6000);await Task.Delay(400);form.Refresh();
                 UiShot(form.Handle,form.Width,form.Height,theme+"_탭_사이드바");

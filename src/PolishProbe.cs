@@ -31,6 +31,117 @@ namespace ProjectExplorer
             if(capture)CaptureWindow("수정판_스크롤_thumb_드래그_7px");
             Native.SendMessage(bar.Handle,0x202,IntPtr.Zero,new IntPtr((to.Y<<16)|(to.X&65535)));await Task.Delay(300);
         }
+        // Pane header (docs: pane name/colour on the chip, assistant icon). Renamed panes show "01 기획",
+        // default names keep "02", every chip carries its pane colour, and a narrow pane keeps its tab strip
+        // by falling back to the number. Rendering is read back from the chips themselves (DrawToBitmap).
+        static async Task<ContextMenuStrip> PaneMenu(int pane)
+        {
+            var button=form.Pane(pane).Configure;await Mouse(button,new Point(button.Width/2,button.Height/2));await Task.Delay(150);return VisibleMenu();
+        }
+        static async Task PaneHeaderChecks()
+        {
+            Size size=form.ClientSize;string theme=Palette.ThemeName;
+            form.ClientSize=new Size(1600,960);form.SetPaneCount(4);form.SetActivePane(0,false);await Task.Delay(300);
+            string[] names={"기획","","검토용 아주 긴 패널 이름","산출"};
+            Color[] colors={Color.FromArgb(25,118,210),Color.FromArgb(124,192,170),Color.FromArgb(255,152,0),Color.FromArgb(156,39,176)};
+            for(int i=0;i<4;i++)form.SetPaneIdentity(i,names[i],colors[i]);
+            await Task.Delay(200);
+            var chips=Enumerable.Range(0,4).Select(i=>form.Pane(i).Header).ToArray();
+            Check("pane_chip_custom_name",chips[0].Text=="01 기획"&&chips[3].Text=="04 산출",chips.Select(c=>c.Text).ToArray());
+            Check("pane_chip_default_name_number_only",chips[1].Text=="02"&&form.Pane(1).PaneName=="패널 2",chips[1].Text);
+            Check("pane_chip_name_ellipsis",chips[2].Text=="03 검토용 아주 긴…",chips[2].Text);
+            Check("pane_chip_width_measured",chips[0].Width>chips[1].Width&&chips[1].Width>=(int)Math.Round(Tokens.PaneChipColumn*form.DeviceDpi/96f),chips.Select(c=>c.Width).ToArray());
+            foreach(string mode in new[]{"dark","light"})
+            {
+                form.SetAppTheme(mode);await Task.Delay(250);
+                var samples=chips.Select(c=>{using(var b=new Bitmap(c.Width,c.Height)){c.DrawToBitmap(b,new Rectangle(0,0,c.Width,c.Height));int y=c.Height/2,stripe=Math.Max(1,(int)Math.Round(Tokens.PaneStripeWidth*c.DeviceDpi/96f));return new{stripe=b.GetPixel(stripe/2,y),fill=b.GetPixel(stripe+1,y)};}}).ToArray();
+                Check("pane_chip_stripe_distinct_"+mode,samples.Select(s=>s.stripe.ToArgb()).Distinct().Count()==4,samples.Select(s=>ColorTranslator.ToHtml(s.stripe)).ToArray());
+                // Minimal pass: the number badge has no plate any more, so every chip shows the header surface behind its text (was: tinted fill per pane).
+                Check("pane_chip_no_plate_"+mode,samples.All(s=>s.fill.ToArgb()==Palette.HeaderSurface.ToArgb()),samples.Select(s=>ColorTranslator.ToHtml(s.fill)).ToArray());
+                var contrast=chips.Select(c=>new{stripe=Math.Round(Palette.Contrast(c.Stripe,c.Fill),2),ink=Math.Round(Palette.Contrast(c.Ink,c.Fill),2)}).ToArray();
+                Check("pane_chip_contrast_"+mode,contrast.All(c=>c.stripe>=Tokens.PaneStripeContrast&&c.ink>=Tokens.ContrastTarget),contrast);
+                CaptureWindow("디자인판_패널머리_"+mode+"_1600");
+            }
+            form.SetAppTheme(theme);
+            foreach(var narrow in new[]{new Size(1180,754),new Size(900,700)})
+            {
+                form.ClientSize=narrow;await Task.Delay(300);
+                var panes=Enumerable.Range(0,4).Select(i=>form.Pane(i)).ToArray();
+                int min=Tokens.Scale(Tokens.PaneStripMinWidth,panes[0].Strip.Font);
+                Check("pane_chip_strip_min_"+narrow.Width,panes.All(p=>p.Strip.Width>=min||p.Header.Text==p.Position.ToString("D2")),panes.Select(p=>new{chip=p.Header.Text,chipWidth=p.Header.Width,strip=p.Strip.Width,compact=p.Header.Compact,min}).ToArray());
+                CaptureWindow("디자인판_패널머리_4분할_"+narrow.Width);
+            }
+            Check("pane_chip_compact_when_narrow",form.Pane(0).Header.Compact&&form.Pane(0).Header.Text=="01",new{chip=form.Pane(0).Header.Text,strip=form.Pane(0).Strip.Width});
+            var menu=await PaneMenu(1);
+            var labels=menu==null?new string[0]:menu.Items.Cast<ToolStripItem>().Select(i=>i.Text).ToArray();
+            Check("pane_menu_lists_identity_and_assistant",labels.Length==2&&labels[0]=="이름과 색 설정…"&&labels[1]=="AI 도우미 (Ctrl+K)",labels);
+            if(menu!=null)await MenuClick(menu,menu.Items[1]);await Task.Delay(150);
+            Check("pane_assistant_click_opens_overlay",form.ProductOverlay is AssistantOverlay&&form.ActivePaneIndex==1,new{overlay=form.ProductOverlay==null?null:form.ProductOverlay.GetType().Name,active=form.ActivePaneIndex});
+            form.CloseProductOverlay(false);await Task.Delay(100);
+            Check("pane_assistant_ctrl_k",form.HandleShortcut(Keys.Control|Keys.K)&&form.ProductOverlay is AssistantOverlay,form.ProductOverlay==null?null:form.ProductOverlay.GetType().Name);
+            form.CloseProductOverlay(false);
+            for(int i=0;i<4;i++)form.SetPaneIdentity(i,"",Palette.PaneColors[i]);
+            form.SetActivePane(0,false);form.SetPaneCount(1);form.ClientSize=size;await Task.Delay(250);
+        }
+        // "Visible area = control size": each shown child's rounded Region must follow the bounds it has now.
+        static bool ClipFits(Control owner,float radius,float inset)
+        {
+            var children=owner.Controls.Cast<Control>().Where(c=>c.Visible&&c.Width>0&&c.Height>0).ToArray();
+            using(var g=owner.CreateGraphics())return children.Length>0&&children.All(child=>
+            {
+                if(child.Region==null)return false;
+                using(var path=Palette.Round(new RectangleF(inset,inset,owner.Width-2*inset,owner.Height-2*inset),Math.Max(1,radius-inset)))
+                using(var matrix=new System.Drawing.Drawing2D.Matrix())
+                {
+                    matrix.Translate(-child.Left,-child.Top);path.Transform(matrix);
+                    using(var difference=new Region(path)){difference.Intersect(child.ClientRectangle);difference.Xor(child.Region);return difference.IsEmpty(g);}
+                }
+            });
+        }
+        // Stale clipping showed when a pane grew in one step (small 4-split, then a wider 4-split):
+        // checked with waiting panes first, then with opened file lists.
+        // Runs as its own probe process (test.ps1 -Mode Design) so the design probe keeps its time budget.
+        static async Task ClipSmoke()
+        {
+            form.Location=new Point(30,30);string folder=UiFixture(null);await Add(folder);
+            form.SetPaneCount(4);form.SetActivePane(0,false);
+            foreach(bool opened in new[]{false,true})
+            {
+                if(opened)await OpenPanes(4);
+                foreach(string mode in new[]{"dark","light"})
+                {
+                    form.SetAppTheme(mode);
+                    foreach(int width in new[]{900,1280,1600})
+                    {
+                        form.SetPaneCount(4);form.ClientSize=new Size(760,560);await Task.Delay(250);
+                        form.SetPaneCount(1);form.ClientSize=new Size(width,width==900?700:width==1280?820:960);await Task.Delay(250);
+                        form.SetPaneCount(4);await Task.Delay(300);
+                        var panes=Enumerable.Range(0,4).Select(i=>form.Pane(i)).ToArray();
+                        string state=(opened?"opened":"waiting")+"_"+mode+"_"+width;
+                        Check("pane_clip_follows_resize_"+state,panes.All(p=>ClipFits(p,Tokens.RadiusPane*p.DeviceDpi/96f,Tokens.PaneClipInset*p.DeviceDpi/96f)),panes.Select(p=>p.Width+"x"+p.Height).ToArray());
+                        CaptureWindow("패널자르기_"+state);
+                    }
+                }
+            }
+            // The Quick Drop popover and the action bar clip the same way.
+            foreach(string mode in new[]{"dark","light"})
+            {
+                form.SetAppTheme(mode);form.OpenQuickDrop("downloads",folder);var drop=form.QuickDrop;if(!drop.Visible){form.Activate();form.OpenQuickDrop("downloads",folder);}
+                // Pin it: a focus change on the private desktop must not close the popover mid-check.
+                var pin=Descendants(drop).OfType<ChromeButton>().First(x=>x.AccessibleName=="Quick Drop 바깥 클릭 닫기 전환");if(!pin.Active)pin.PerformClick();
+                await Until(()=>!drop.Loading,5000);
+                foreach(Size next in new[]{new Size(460,360),new Size(740,550)})
+                {
+                    drop.Size=next;await Task.Delay(250);
+                    Check("quick_clip_follows_resize_"+mode+"_"+next.Width,ClipFits(drop,10*drop.DeviceDpi/96f,5*drop.DeviceDpi/96f),drop.Width+"x"+drop.Height);
+                }
+                CaptureActions(drop,"QuickDrop_크기변경_"+mode);drop.Dismiss();
+                // No await while the bar is forced visible: the selection timer hides it again.
+                var dock=Descendants(form).OfType<ActionDockSurface>().First();bool shown=dock.Visible;Rectangle placed=dock.Bounds;dock.Visible=true;
+                foreach(int width in new[]{300,450}){dock.Width=width;Check("action_dock_clip_follows_resize_"+mode+"_"+width,ClipFits(dock,dock.Height/2f,1),dock.Width+"x"+dock.Height);}
+                CaptureActions(null,"액션바_크기변경_"+mode);dock.Bounds=placed;dock.Visible=shown;
+            }
+        }
         static async Task PolishSmoke(string comparison)
         {
             form.Location=new Point(30,30);form.Size=new Size(1280,860);
@@ -132,6 +243,7 @@ namespace ProjectExplorer
             else Pending("special_apps_namespace_probe","AppsFolder did not complete in the bounded probe; HRESULT=0x"+hr.ToString("X8"));
             await Go(host,folder);
             PostMessage(form.Pane(0).Configure.Handle,0x201,new IntPtr(1),new IntPtr((12<<16)|15));PostMessage(form.Pane(0).Configure.Handle,0x202,IntPtr.Zero,new IntPtr((12<<16)|15));await Task.Delay(150);
+            var paneMenu=VisibleMenu();if(paneMenu!=null)await MenuClick(paneMenu,paneMenu.Items[0]);await Task.Delay(150);
             var editor=Application.OpenForms.Cast<Form>().OfType<DarkToolWindow>().FirstOrDefault(f=>f.Text=="패널 이름과 색");
             Check("panel_editor_dark_caption",editor!=null&&editor.FormBorderStyle==FormBorderStyle.None,editor==null?"not opened":editor.Text);
             if(editor!=null)

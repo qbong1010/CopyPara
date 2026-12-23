@@ -14,6 +14,7 @@ namespace ProjectExplorer
         readonly Font badgeFont=new Font("Segoe UI",7F,FontStyle.Regular);
         readonly Dictionary<string,int> badgeWidths=new Dictionary<string,int>();
         readonly ShellFileIcons shellIcons=new ShellFileIcons();
+        internal int OverlayRowsPainted;
         Bitmap documentIcon,folderIcon;int iconColor;float iconScale;
         void PrepareLineIcons(float scale)
         {
@@ -23,6 +24,8 @@ namespace ProjectExplorer
             foreach(bool folder in new[]{false,true})using(var g=Graphics.FromImage(folder?folderIcon:documentIcon)){g.SmoothingMode=SmoothingMode.AntiAlias;LineIcon(g,new RectangleF(2*scale,2*scale,16*scale,16*scale),folder,Palette.Muted);}
         }
         void ReleaseLineIcons(){if(documentIcon!=null)documentIcon.Dispose();if(folderIcon!=null)folderIcon.Dispose();documentIcon=folderIcon=null;}
+        // Shell never shows these extensions (NeverShowExt), whatever the folder option says.
+        static bool HiddenExtension(string name){string ext=Extension(name);return ext==".lnk"||ext==".url"||ext==".pif"||ext==".appref-ms"||ext==".website";}
         static string Extension(string name){try{return Path.GetExtension(name).ToLowerInvariant();}catch(ArgumentException){return "";}}
         static string DateLabel(string value,bool compact){if(compact)return CompactDate(value);DateTime parsed;string clean=(value??"").Replace("\u200e","").Replace("\u200f","");if(DateTime.TryParse(clean,out parsed)||DateTime.TryParse(clean,CultureInfo.GetCultureInfo("ko-KR"),DateTimeStyles.AllowWhiteSpaces,out parsed))return parsed.ToString("yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture);return value;}
         void LineIcon(Graphics g,RectangleF r,bool folder,Color ink)
@@ -45,14 +48,12 @@ namespace ProjectExplorer
             RECT client;GetClientRect(ListWindow,out client);IntPtr header=Native.SendMessage(ListWindow,0x101F,IntPtr.Zero,IntPtr.Zero);RECT head;GetClientRect(header,out head);
             int count=Native.SendMessage(header,0x1200,IntPtr.Zero,IntPtr.Zero).ToInt32();if(count<1)return;
             var columns=new RECT[count];for(int c=0;c<count;c++)columns[c]=ColumnRect(c);
-            float s=Scale;PrepareLineIcons(s);int pad=(int)Math.Round(13*s),painted=0;bool focused=GetFocus()==ListWindow;
+            float s=Scale;PrepareLineIcons(s);int pad=(int)Math.Round(13*s),painted=0,overlays=0;bool focused=GetFocus()==ListWindow;
             using(var g=Graphics.FromHdc(dc))
             {
                 g.SetClip(new Rectangle(0,head.Bottom,client.Right,Math.Max(0,client.Bottom-head.Bottom)));g.SmoothingMode=SmoothingMode.None;
                 foreach(var entry in items)
                 {
-                    // Cut/overlay states keep Shell's truthful native image and drawing.
-                    if((entry.Value.State&0xF04)!=0)continue;
                     RECT row=RectMessage(ListWindow,0x100E,entry.Key,0);if(row.Bottom<=head.Bottom||row.Top>=client.Bottom)continue;
                     bool selected=(Native.SendMessage(ListWindow,0x102C,new IntPtr(entry.Key),new IntPtr(2)).ToInt32()&2)!=0;
                     var whole=Rectangle.FromLTRB(columns[0].Left,row.Top,Math.Max(columns[count-1].Right,columns[0].Right),row.Bottom);
@@ -62,7 +63,11 @@ namespace ProjectExplorer
                     if(focused&&(Native.SendMessage(ListWindow,0x102C,new IntPtr(entry.Key),new IntPtr(1)).ToInt32()&1)!=0){var focusRect=whole;focusRect.Inflate(-(int)(4*s),-(int)(2*s));using(var p=new Pen(Palette.SelectionEdge,1)){p.DashStyle=DashStyle.Dot;g.DrawRectangle(p,focusRect);}}
                     var item=entry.Value;var name=Rectangle.FromLTRB(columns[0].Left,row.Top,columns[0].Right,row.Bottom);string ext=Extension(item.Text);
                     int icon=(int)Math.Round(18*s);var imageBounds=new Rectangle(name.Left+pad-(int)(2*s),name.Top+(name.Height-icon)/2,icon,icon);
-                    if(!shellIcons.Draw(g,Native.SendMessage(ListWindow,0x1002,new IntPtr(1),IntPtr.Zero),item.Image,imageBounds,item.IsFolder?"":ext))g.DrawImage(item.IsFolder?folderIcon:documentIcon,imageBounds);
+                    // Image, overlay (shortcut arrow, sync state) and cut state are read live: the Shell fills a
+                    // shortcut's target icon and its overlay asynchronously, after the cached text.
+                    var live=new ITEM{mask=2|8,index=entry.Key,stateMask=0xF04,image=item.Image};GetItem(ListWindow,0x104B,IntPtr.Zero,ref live);uint state=live.state&0xF04;
+                    if(!shellIcons.Draw(g,Native.SendMessage(ListWindow,0x1002,new IntPtr(1),IntPtr.Zero),live.image,imageBounds,item.IsFolder?"":ext,state))g.DrawImage(item.IsFolder?folderIcon:documentIcon,imageBounds);
+                    if((state&0xF00)!=0)overlays++;
                     int badgeWidth=0;bool badge=!item.IsFolder&&(ext==".dwg"||ext==".xls"||ext==".ppt"||ext==".doc"||ext==".xlsx"||ext==".hwpx"||ext==".pdf"||ext==".docx"||ext==".hwp"||ext==".pptx")&&name.Width>210*s;
                     string text=item.Text;
                     if(badge){int measured;if(!badgeWidths.TryGetValue(ext,out measured)){measured=TextRenderer.MeasureText(ext.Substring(1).ToUpperInvariant(),badgeFont,Size.Empty,TextFormatFlags.NoPadding).Width;badgeWidths[ext]=measured;}badgeWidth=Math.Max((int)(37*s),measured+(int)(12*s));text=text.Substring(0,text.Length-ext.Length);var r=new Rectangle(name.Right-pad-badgeWidth,name.Top+(name.Height-(int)(18*s))/2,badgeWidth,(int)(18*s));Color hue=ext==".dwg"?Color.FromArgb(126,147,164):ext==".xlsx"?Color.FromArgb(121,157,135):ext==".pdf"?Color.FromArgb(168,132,131):Color.FromArgb(144,140,165);using(var path=Palette.Round(r,4*s))using(var b=new SolidBrush(Palette.Mix(Palette.Surface,hue,Palette.IsDark?23:14)))g.FillPath(b,path);TextRenderer.DrawText(g,ext.Substring(1).ToUpperInvariant(),badgeFont,r,Palette.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.PreserveGraphicsClipping);}
@@ -82,7 +87,7 @@ namespace ProjectExplorer
                 // Cover only proven empty space, never pending or uncached rows.
                 PaintDetailsTail(g,client,head.Bottom);
             }
-            PaintedNameRows=painted;if(painted>0&&NamesPainted!=null)NamesPainted();
+            PaintedNameRows=painted;OverlayRowsPainted=overlays;if(painted>0&&NamesPainted!=null)NamesPainted();
         }
     }
 }

@@ -141,6 +141,7 @@ namespace ProjectExplorer
             drawer.End.Text="2026-01-01";Check("management_invalid_dates_not_saved",!drawer.Save()&&form.Management.End!=drawer.End.Text,drawer.Feedback.Text);drawer.End.Text=DateTime.Today.AddDays(60).ToString("yyyy-MM-dd");drawer.Amount.Text="123456789.1250";drawer.Save();
             var four=form.CapturePreset();drawer.StepName.Text="설계 검토 · 4분할";drawer.StepDate.Text=DateTime.Today.AddDays(10).ToString("yyyy-MM-dd");await ClickOverlay("현재 1–4분할 구성을 단계로 저장");drawer.Save();
             var step=ProjectManagement.Copy(form.Management.Milestones[0]);
+            await SaveFooterChecks(drawer);
             foreach(string theme in new[]{"light","dark"})
             {
                 form.SetAppTheme(theme);drawer.Body.AutoScrollPosition=Point.Empty;await Task.Delay(250);CaptureWindow("3단계_"+theme+"_관리드로어");
@@ -156,7 +157,7 @@ namespace ProjectExplorer
             await OverlayChord(form.ActiveHost.ListWindow,Keys.I,Keys.Menu);Check("management_alti_real_key_queue",form.ProductOverlay is ManagementDrawer,"private thread keyboard queue");form.CloseProductOverlay(true);
             form.SetPaneCount(2);form.SetActivePane(1,false);await Go(form.ActiveHost,bFolder);form.ActiveHost.SelectIndex(0,false);await Task.Delay(100);var before=form.CapturePreset(true);
             form.OpenManagement();drawer=(ManagementDrawer)form.ProductOverlay;await ClickOverlay("● "+step.Date+"  "+step.Name+"  ›");await ReadyPane(0);
-            Check("milestone_restore_lazy_one",form.PaneCount==4&&form.Pane(0).ActiveHost!=null&&Enumerable.Range(1,3).All(i=>form.Pane(i).ActiveHost==null),form.LiveBrowserCount);
+            Check("milestone_restore_visible_open",form.PaneCount==4&&form.Pane(0).ActiveHost!=null&&await VisibleOpened(form,2000),form.LiveBrowserCount);
             Check("milestone_undo_preserved",PresetJson(form.Management.Undo)==PresetJson(before),form.Management.Undo.Count);
             await ClickOverlay("직전 구성으로 되돌리기");await ReadyPane(1);Check("milestone_undo_actual_paths",form.PaneCount==2&&SamePath(form.Pane(1).ActiveHost.LocationPath,bFolder),form.PaneCount);
             Check("milestone_undo_working_selection",await Until(()=>form.ActiveHost.SelectedPaths().Contains(Path.Combine(bFolder,"B.txt"),StringComparer.OrdinalIgnoreCase),2500),form.ActiveHost.SelectedPaths());
@@ -226,6 +227,24 @@ namespace ProjectExplorer
             Pending("llm_model_quality","No Ollama executable/process/default-port response on this machine. Synthetic loopback contract only; actual local model quality [확인 필요].");
             Pending("management_real_accessibility_highcontrast","No global theme, display, clipboard or JIT settings changed. Actual high contrast, screen reader, 125/150/200% DPI [확인 필요].");
             Check("management_source_files_unchanged",File.ReadAllText(Path.Combine(outside,"secret.txt"))=="outside sentinel"&&File.ReadAllText(Path.Combine(bFolder,"B.txt"))=="separate project B"&&Directory.GetFiles(aFolder).Length==116,Directory.GetFiles(aFolder).Length);
+        }
+        static async Task SaveFooterChecks(ManagementDrawer drawer)
+        {
+            var save=Descendants(drawer).OfType<PrimaryButton>().Single();var body=drawer.Body;
+            Func<bool> pinned=()=>!body.Contains(save)&&drawer.ClientRectangle.Contains(drawer.RectangleToClient(save.RectangleToScreen(save.ClientRectangle)));
+            body.AutoScrollPosition=Point.Empty;bool top=pinned();body.AutoScrollPosition=new Point(0,100000);await Task.Delay(100);
+            Check("management_save_pinned_while_scrolled",top&&pinned()&&-body.AutoScrollPosition.Y>0&&OverlayButton("변경 저장")==save,new{scrolled=-body.AutoScrollPosition.Y,bounds=save.Parent.Parent.Bounds.ToString()});
+            body.AutoScrollPosition=Point.Empty;
+            bool clean=!save.Dirty&&save.Fill==Palette.Address;string amount=drawer.Amount.Text;drawer.Amount.Text="1";bool dirty=save.Dirty&&save.Fill==Palette.ProjectAccent&&Palette.Contrast(save.Fill,save.Ink)>=4.5;
+            foreach(string theme in new[]{"light","dark"}){form.SetAppTheme(theme);drawer.Start.Focus();await Task.Delay(200);CaptureWindow("3단계_"+theme+"_저장대기_포커스");}
+            drawer.Amount.Text=amount;Check("management_save_follows_unsaved_changes",clean&&dirty&&!save.Dirty,new{clean,dirty,reverted=!save.Dirty});
+            var frame=drawer.Start.Parent as FieldFrame;drawer.Start.Focus();bool focused=frame!=null&&frame.Edge==Palette.ProjectAccent;drawer.End.Focus();
+            Check("management_field_frame_focus_accent",focused&&frame.Edge==Palette.Line&&drawer.Start.BorderStyle==BorderStyle.None&&drawer.Roots.Parent.Parent is FieldFrame,focused);
+            drawer.Amount.Text="4321";drawer.Amount.Focus();PostMessage(drawer.Amount.Handle,0x100,new IntPtr(13),new IntPtr(1));PostMessage(drawer.Amount.Handle,0x101,new IntPtr(13),IntPtr.Zero);await Task.Delay(150);
+            Check("management_enter_saves_main_field",form.Management.Amount==4321M&&!save.Dirty&&form.ProductOverlay==drawer,form.Management.Amount);
+            drawer.Amount.Text=amount;drawer.Save();
+            var order=new System.Collections.Generic.List<Control>();for(Control c=form.GetNextControl(drawer,true);c!=null&&drawer.Contains(c);c=form.GetNextControl(c,true))if(c.TabStop&&(c is TextBox||c is ButtonBase||c is ComboBox))order.Add(c);
+            int at=order.IndexOf(save);Check("management_tab_order_body_save_close",order.Count>3&&order[0]==drawer.Start&&order[1]==drawer.End&&at==order.Count-2&&order[order.Count-1].Text=="×",order.Select(c=>c.AccessibleName).ToArray());
         }
         static async Task ScopeContract(string folder,string outside)
         {

@@ -41,7 +41,9 @@ namespace ProjectExplorer
         internal static T Locked<T>(Func<T> action){using(var mutex=new Mutex(false,MutexName)){bool held=false;try{try{held=mutex.WaitOne(0);}catch(AbandonedMutexException){held=true;}if(!held)throw new IOException("다른 창에서 파일 작업 중입니다. 완료 후 다시 시도하세요.");return action();}finally{if(held)mutex.ReleaseMutex();}}}
         internal static void Add(MoveBatch batch){var data=Read();data.Batches.Add(batch);if(data.Batches.Count>128)data.Batches.RemoveRange(0,data.Batches.Count-128);Write(data);}
         internal static void Update(MoveBatch batch){var data=Read();int index=data.Batches.FindIndex(x=>x.Id==batch.Id);if(index<0)throw new IOException("작업 기록이 없어 복원 정보를 저장할 수 없습니다.");data.Batches[index]=batch;Write(data);}
-        internal static void Barrier(string reason){Locked(delegate{Add(new MoveBatch{Id=Guid.NewGuid().ToString("N"),Reason=reason});return 0;});}
+        internal static string Barrier(string reason){return Locked(delegate{var batch=new MoveBatch{Id=Guid.NewGuid().ToString("N"),Reason=reason};Add(batch);return batch.Id;});}
+        // Only for a barrier whose operation is proven to have changed nothing.
+        internal static void Withdraw(string id){Locked(delegate{var data=Read();if(data.Batches.RemoveAll(x=>x.Id==id&&x.Items.Count==0)>0)Write(data);return 0;});}
         internal static string Identity(string path){using(var file=Open(path,0x80,7))return Identity(file);}
         static string Identity(SafeFileHandle file){FileInfo info;if(!GetFileInformationByHandle(file,out info))throw new Win32Exception(Marshal.GetLastWin32Error());return info.Volume.ToString("X8")+":"+info.IndexHigh.ToString("X8")+info.IndexLow.ToString("X8")+":"+info.Created.dwHighDateTime.ToString("X8")+info.Created.dwLowDateTime.ToString("X8");}
         static SafeFileHandle Open(string path,uint access,uint share){var file=CreateFile(path,access,share,IntPtr.Zero,3,0x02200000,IntPtr.Zero);if(file.IsInvalid){int error=Marshal.GetLastWin32Error();file.Dispose();throw new Win32Exception(error,"파일 위치나 접근 권한을 확인하세요: "+path);}return file;}
@@ -55,11 +57,24 @@ namespace ProjectExplorer
             string full=Path.GetFullPath(path);if(full.Length>Path.GetPathRoot(full).Length)full=full.TrimEnd('\\');if(full.StartsWith("\\\\")||full.Length>240||full.Length<3||Native.GetDriveType(Path.GetPathRoot(full))!=3)throw new IOException("되돌리기를 보장할 수 없는 경로입니다. 로컬 고정 드라이브의 일반 경로를 사용하세요.");
             string current=full;while(!string.IsNullOrEmpty(current)){if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)throw new IOException("연결·클라우드 재분석 경로의 이동은 이 앱의 되돌리기 대상이 아닙니다.");current=Path.GetDirectoryName(current);}return full;
         }
+        // Can this item be handled (and undone) by the app at all? Name clashes are not checked.
+        internal static void Validate(string source,string folder)
+        {
+            source=LocalPath(source);folder=LocalPath(folder);if(string.IsNullOrEmpty(Path.GetFileName(source)))throw new IOException("드라이브 루트 자체는 이동할 수 없습니다.");if(!Directory.Exists(folder))throw new IOException("대상 폴더가 없습니다.");
+            Identity(source);Identity(Path.GetDirectoryName(source));if(Identity(source).Split(':')[0]!=Identity(folder).Split(':')[0])throw new IOException("다른 볼륨으로의 이동은 안전한 되돌리기를 지원하지 않습니다.");
+        }
+        // Drop observer: refuses every name clash (a clash only means "no undo record" there).
         internal static MoveEntry Capture(string source,string folder)
         {
-            source=LocalPath(source);folder=LocalPath(folder);if(string.IsNullOrEmpty(Path.GetFileName(source)))throw new IOException("드라이브 루트 자체는 이동할 수 없습니다.");if(!Directory.Exists(folder))throw new IOException("대상 폴더가 없습니다.");string dest=Path.Combine(folder,Path.GetFileName(source));
+            string name=Path.GetFileName(LocalPath(source));return Capture(source,folder,name,false);
+        }
+        // destName is the final name inside folder. An existing destination is an error
+        // unless the caller explicitly chose to overwrite it.
+        internal static MoveEntry Capture(string source,string folder,string destName,bool allowExisting)
+        {
+            source=LocalPath(source);folder=LocalPath(folder);if(string.IsNullOrEmpty(Path.GetFileName(source)))throw new IOException("드라이브 루트 자체는 이동할 수 없습니다.");if(!Directory.Exists(folder))throw new IOException("대상 폴더가 없습니다.");string dest=Path.Combine(folder,destName);
             if(string.Equals(source,dest,StringComparison.OrdinalIgnoreCase)||folder.StartsWith(source+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("같은 위치 또는 항목 자신의 하위 폴더로 이동할 수 없습니다.");
-            if(File.Exists(dest)||Directory.Exists(dest))throw new IOException("대상에 같은 이름이 있습니다. 덮어쓰지 않았습니다: "+dest);
+            if(!allowExisting&&(File.Exists(dest)||Directory.Exists(dest)))throw new IOException("대상에 같은 이름이 있습니다. 덮어쓰지 않았습니다: "+dest);
             string id=Identity(source),parent=Identity(Path.GetDirectoryName(source));if(id.Split(':')[0]!=Identity(folder).Split(':')[0])throw new IOException("다른 볼륨으로의 이동은 안전한 되돌리기를 지원하지 않습니다.");
             return new MoveEntry{Source=source,Destination=dest,Identity=id,ParentIdentity=parent};
         }

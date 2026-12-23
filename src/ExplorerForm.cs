@@ -13,11 +13,13 @@ namespace ProjectExplorer
         public TabControl Tabs { get { return panes[activePane].Tabs; } }
         readonly TextBox address = new TextBox();
         readonly FlowLayoutPanel crumbs = new FlowLayoutPanel();
-        readonly Label title = new Label(), subtitle = new Label(), selection = new Label(), metadata = new Label(), status = new Label();
+        readonly Label title = new Label(), subtitle = new Label(), selection = new Label(), metadata = new Label();
+        readonly StatusLine status = new StatusLine();
+        TableLayoutPanel mainGrid, navBar;
         readonly Panel sidebar = new Panel(), addressBox = new Panel(),addressContent=new Panel{Dock=DockStyle.Fill}, empty = new Panel();
         readonly FlowLayoutPanel places = new FlowLayoutPanel();
         readonly GlyphView selectionIcon = new GlyphView();
-        readonly ChromeButton details, icons;
+        ChromeButton details, icons;
         TabStrip strip { get { return panes[activePane].Strip; } }
         readonly ToolTip tips = new ToolTip();
         readonly bool background;
@@ -74,15 +76,11 @@ namespace ProjectExplorer
             brand.BringToFront(); edition.BringToFront(); sideFoot.BringToFront();
             InitializeSidebarPlaces(initial);
 
-            var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Palette.Surface, Margin = Padding.Empty };
+            var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Palette.Background, Margin = Padding.Empty };mainGrid=main;
             main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int h in new[] { 0, 52, 0 }) main.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             main.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); main.RowStyles.Add(new RowStyle(SizeType.Absolute, 0)); main.RowStyles.Add(new RowStyle(SizeType.Absolute, Tokens.StatusHeight));
-            var layoutBar = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22, 7, 12, 3), Margin = Padding.Empty };
-            layoutButton = MakeButton("분할  1 ▾", "grid_view", delegate { ShowLayoutMenu(); }); layoutButton.Dock = DockStyle.None; layoutButton.Width = 126;
-            layoutBar.Controls.Add(layoutButton); main.Controls.Add(layoutBar, 0, 0);
-
-            var nav = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(18, 12, 18, 10), Margin = Padding.Empty };
+            var nav = navBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(18, 12, 18, 10), Margin = Padding.Empty };
             nav.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             for (int i = 0; i < 3; i++) nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
             nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
@@ -93,7 +91,7 @@ namespace ProjectExplorer
             address.BorderStyle = BorderStyle.None; address.Dock = DockStyle.Fill; address.BackColor = Palette.Background; address.ForeColor = Palette.Text; address.Visible = false; address.AccessibleName = "폴더 경로";
             address.KeyDown += delegate(object sender, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Enter) { if(addressPane==activePane&&addressProject==CurrentProjectId)NavigateAddress(address.Text); FinishEdit();FocusWhenReady(ActiveHost);e.SuppressKeyPress = true; }
+                if (e.KeyCode == Keys.Enter) { if(addressPane==activePane&&addressProject==CurrentProjectId)NavigateTyped(address.Text); FinishEdit();FocusWhenReady(ActiveHost);e.SuppressKeyPress = true; }
                 if (e.KeyCode == Keys.Escape) { FinishEdit();FocusWhenReady(ActiveHost);e.SuppressKeyPress = true; }
             };
             address.LostFocus += delegate { if (!IsDisposed) FinishEdit(); };
@@ -102,7 +100,9 @@ namespace ProjectExplorer
             addressContent.Controls.Add(crumbs);addressContent.Controls.Add(address);addressContent.Click+=delegate{EditAddress();};addressBox.Controls.Add(addressContent); tips.SetToolTip(addressBox, "경로 조각 클릭: 해당 위치로 이동 · 빈 곳 클릭 / Ctrl+L: 경로 입력");
             addressBox.SizeChanged+=delegate {lastPath="";addressBox.Invalidate();};
             // Onlook .address: Address fill, 1px Line border, RadiusControl corners.
-            addressBox.Paint+=delegate(object sender,PaintEventArgs e){e.Graphics.Clear(addressBox.Parent!=null?addressBox.Parent.BackColor:Palette.Background);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;float s=DeviceDpi/96f;using(var path=Palette.Round(new RectangleF(.5f,.5f,addressBox.Width-1,addressBox.Height-1),Tokens.RadiusControl*s)){using(var b=new SolidBrush(Palette.Address))e.Graphics.FillPath(b,path);using(var pen=new Pen(Palette.Line))e.Graphics.DrawPath(pen,path);}};
+            // Filled field: the Address fill alone marks the input when it stands off the bar (dark);
+            // the hairline stays only where the fill matches the bar (light: Address = Background).
+            addressBox.Paint+=delegate(object sender,PaintEventArgs e){Color bar=addressBox.Parent!=null?addressBox.Parent.BackColor:Palette.Background;e.Graphics.Clear(bar);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;float s=DeviceDpi/96f;using(var path=Palette.Round(new RectangleF(.5f,.5f,addressBox.Width-1,addressBox.Height-1),Tokens.RadiusControl*s)){using(var b=new SolidBrush(Palette.Address))e.Graphics.FillPath(b,path);if(Palette.Contrast(Palette.Address,bar)<1.15)using(var pen=new Pen(Palette.Line))e.Graphics.DrawPath(pen,path);}};
             crumbs.SizeChanged+=delegate {lastPath="";if(!formResourcesDisposed&&!Disposing&&!IsDisposed&&IsHandleCreated&&panes[activePane]!=null&&!address.Visible&&!updating)BuildCrumbs(CurrentPath());};
             nav.Controls.Add(addressBox, 3, 0); nav.Controls.Add(MakeButton("", "refresh", delegate { RefreshView(); }, "새로 고침 (F5)"), 4, 0); main.Controls.Add(nav, 0, 1);
 
@@ -117,7 +117,7 @@ namespace ProjectExplorer
             details = MakeButton("자세히", "view_list", delegate { SetView(4); }); details.Dock = DockStyle.None; details.Width = 94;
             views.Controls.Add(icons); views.Controls.Add(details); heading.Controls.Add(views, 1, 0); main.Controls.Add(heading, 0, 2);
 
-            var fileCard = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Surface, Margin = new Padding(12, 0, 12, 0), Padding = new Padding(0) };
+            var fileCard = new Panel { Dock = DockStyle.Fill, BackColor = Palette.Background, Margin = Tokens.WorkspaceMargin, Padding = new Padding(0) };
             empty.Dock = DockStyle.Fill; empty.BackColor = Palette.Surface;
             var emptyText = Label("열린 탭이 없습니다\r\n왼쪽에서 위치를 선택하거나 Ctrl+T로 탭을 여세요.", Tokens.FontEmpty, Palette.Muted); emptyText.Dock = DockStyle.Fill; emptyText.TextAlign = ContentAlignment.MiddleCenter; empty.Controls.Add(emptyText);
             workspace.Dock = DockStyle.Fill; fileCard.Controls.Add(workspace); main.Controls.Add(fileCard, 0, 3); SetPaneCount(savedCount, false);
@@ -130,31 +130,17 @@ namespace ProjectExplorer
             infoText.Controls.Add(selection); infoText.Controls.Add(metadata); info.Controls.Add(infoText, 1, 0); main.Controls.Add(info, 0, 4);
             status.Dock = DockStyle.Fill; status.Padding = Tokens.StatusPadding; status.ForeColor = Palette.Muted; status.BackColor = Palette.Background; status.Font = UiFonts.Create(Tokens.FontCaption); status.AutoEllipsis = true; status.Margin = Padding.Empty; status.Paint += delegate(object sender, PaintEventArgs e) { using (var pen = new Pen(Palette.Line)) e.Graphics.DrawLine(pen, 0, 0, status.Width, 0); }; main.Controls.Add(status, 0, 5);
             shell.Controls.Add(sidebar, 0, 0); shell.Controls.Add(main, 1, 0); Controls.Add(shell);
-            nav.Controls.Clear();nav.ColumnStyles.Clear();nav.ColumnCount=8;nav.Padding=Tokens.NavPadding;
-            foreach(int width in new[]{Tokens.NavTargetWidth,Tokens.ToolButton,Tokens.ToolButton,Tokens.ToolButton})nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,width));
-            nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));foreach(int width in new[]{Tokens.ToolButton,Tokens.ViewToolColumn,Tokens.ViewToolColumn})nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,width));
-            var targetTools=new Panel {Dock=DockStyle.Fill,Margin=Padding.Empty};
-            main.RowStyles[1].Height=Tokens.NavHeight;
-            paneGrid=new PaneGrid(this){Size=new Size(Tokens.PaneGridSize,Tokens.PaneGridSize),Location=new Point(2,(Tokens.NavHeight-Tokens.NavPadding.Vertical-Tokens.PaneGridSize)/2),Anchor=AnchorStyles.Left|AnchorStyles.Top};
-            layoutButton.Width=Tokens.LayoutButtonWidth;layoutButton.Dock=DockStyle.Right;layoutButton.AccessibleName="분할 배치 변경";tips.SetToolTip(layoutButton,"분할 배치 변경 (1–4개)");
-            targetTools.Controls.Add(paneGrid);targetTools.Controls.Add(layoutButton);nav.Controls.Add(targetTools,0,0);
-            scopeBadge=new TargetBadge {Dock=DockStyle.Left,Width=Tokens.ScopeChipWidth,TextAlign=ContentAlignment.MiddleLeft,Font=UiFonts.Create(Tokens.FontChip,FontStyle.Bold),AccessibleName="탐색 도구 대상 패널"};
-            addressBox.Controls.Add(scopeBadge);
-            addressEdit=MakeButton("","edit",delegate{EditAddress();},"전체 경로 입력 (Ctrl+L / Alt+D)");addressEdit.Dock=DockStyle.Right;addressEdit.Width=Tokens.AddressEditWidth;addressEdit.AccessibleName="전체 경로 편집";addressBox.Controls.Add(addressEdit);
+            InitializeToolbar(nav);main.RowStyles[1].Height=Tokens.NavHeight;
             InitializeSidebar();
-            nav.Controls.Add(MakeButton("","arrow_back",delegate{Travel(0x4000);},"뒤로 (Alt+←)"),1,0);
-            nav.Controls.Add(MakeButton("","arrow_forward",delegate{Travel(0x8000);},"앞으로 (Alt+→)"),2,0);
-            nav.Controls.Add(MakeButton("","arrow_upward",delegate{Travel(0x2000);},"상위 폴더 (Alt+↑)"),3,0);
-            nav.Controls.Add(addressBox,4,0);nav.Controls.Add(MakeButton("","refresh",delegate{RefreshView();},"새로 고침 (F5)"),5,0);
-            details.Text=icons.Text="";details.Width=icons.Width=Tokens.ViewToolWidth;details.AccessibleName="자세히";icons.AccessibleName="아이콘";nav.Controls.Add(details,6,0);nav.Controls.Add(icons,7,0);tips.SetToolTip(details,"자세히");tips.SetToolTip(icons,"아이콘");
             InitializeProjectIndex(shell);
             InitializeCaption();
-            InitializeThemeChoice(nav);
+            InitializeThemeChoice();
             InitializeSelectionActions();
             shellMenus=new DarkShellMenus();Disposed+=delegate{shellMenus.Dispose();};
             sidebarScroll=new ScrollOverlay(sidebar,delegate{return places.IsHandleCreated?places.Handle:IntPtr.Zero;},null,places);
             filter = new ShellMessageFilter(this); Application.AddMessageFilter(filter);
             timer.Interval = 400; timer.Tick += delegate { if(formResourcesDisposed||Disposing||IsDisposed)return;foreach (var p in panes.Take(paneCount)) { var h = p.Opened?p.ActiveHost:null; if (h != null && !h.IsBusy) { h.ApplyTheme(); } } WorkspaceTick(); UpdateState(); }; timer.Start();
+            InitializeDriveUsage();
             Shown += delegate { try { StartProjects(); } catch (Exception ex) { Error(ex); } UpdateState(); };
             FormClosed += delegate { SavePaneSettings(); };
             Resize += delegate { if (!formResourcesDisposed&&!Disposing&&!IsDisposed&&IsHandleCreated) { strip.Reveal(); strip.Invalidate(); } };
@@ -216,12 +202,14 @@ namespace ProjectExplorer
         static string DisplayName(string path) { return IsDemo(path) ? "임시 데모 프로젝트" : ShortName(path); }
         internal void NavigateAddress(string path)
         {
-            try { notice = ""; if (ActiveHost == null) { if(Tabs.SelectedTab!=null){tabStates[Tabs.SelectedTab].Path=path;EnsurePane(activePane);}else AddTab(path); } else Native.Check(ActiveHost.Navigate(path)); }
+            try { CancelPendingSelect();notice = ""; if (ActiveHost == null) { if(Tabs.SelectedTab!=null){tabStates[Tabs.SelectedTab].Path=path;EnsurePane(activePane);}else AddTab(path); } else Native.Check(ActiveHost.Navigate(path)); }
             catch (Exception ex) { Error(ex); }
         }
+        // 열려 있는 모든 탭(활성이 아닌 패널·탭 포함)의 폴더가 앱 밖에서 사라졌는지 살핀다. 확인은 UI 스레드 밖에서 한다.
+        void WatchOpenFolders(){foreach(var p in panes.Take(paneCount))foreach(TabPage page in p.Tabs.TabPages){var h=page.Tag as ExplorerHost;if(h!=null&&!h.IsDisposed)h.WatchVanish();}}
         void Error(Exception ex) { notice = "이동 실패 · 경로와 접근 권한을 확인하세요.  " + ex.Message; status.Text = notice; tips.SetToolTip(status, notice); }
-        internal void Travel(uint flags) { notice = ""; if (ActiveHost != null) { int hr = ActiveHost.Travel(flags); if (hr < 0) notice = "이동할 기록이 없거나 위치를 열 수 없습니다. (0x" + hr.ToString("X8") + ")"; } UpdateState(); }
-        internal void RefreshView() { if (ActiveHost != null) try { if(!ActiveHost.CanInteract)ActiveHost.RetryNavigation();else ActiveHost.RefreshView(); selectionKey = ""; } catch (Exception ex) { Error(ex); } }
+        internal void Travel(uint flags) { CancelPendingSelect();notice = ""; if (ActiveHost != null) { int hr = ActiveHost.Travel(flags); if (hr < 0) notice = "이동할 기록이 없거나 위치를 열 수 없습니다. (0x" + hr.ToString("X8") + ")"; } UpdateState(); }
+        internal void RefreshView() { CancelPendingSelect();ForgetFilter(); if (ActiveHost != null) try { ActiveHost.RefreshOrRetry(); selectionKey = ""; } catch (Exception ex) { Error(ex); } }
         internal void SetView(uint mode) { if (ActiveHost != null && ActiveHost.CanInteract) try { ActiveHost.SetViewMode(mode); UpdateState(); } catch (Exception ex) { Error(ex); } }
         public void CloseTab(TabPage page) { if (formResourcesDisposed||Disposing||IsDisposed||page == null||page.IsDisposed) return;if(ShellCallLifetime.Depth>0){ShellCallLifetime.WhenIdle(delegate{if(!IsDisposed)CloseTab(page);});return;} var owner=page.Parent as TabControl;if(owner!=null)owner.TabPages.Remove(page);tabStates.Remove(page); page.Dispose(); selectionKey = ""; UpdateState(); }
         public void CloseAllTabs() {if(ShellCallLifetime.Depth>0){ShellCallLifetime.WhenIdle(delegate{if(!IsDisposed)CloseAllTabs();});return;}bool before=changingProject;changingProject=true;try{ foreach (var p in panes) while (p.Tabs.TabCount > 0) { var page = p.Tabs.TabPages[0]; p.Tabs.TabPages.Remove(page);tabStates.Remove(page);page.Dispose(); }}finally{changingProject=before;} UpdateState(); }
@@ -232,7 +220,7 @@ namespace ProjectExplorer
         Label scopeBadge;
         void BuildCrumbs(string path)
         {
-            crumbs.SuspendLayout(); foreach (Control c in crumbs.Controls.Cast<Control>().ToArray()) c.Dispose(); crumbs.Controls.Clear();
+            crumbs.SuspendLayout(); foreach (Control c in crumbs.Controls.Cast<Control>().ToArray()) { tips.SetToolTip(c, null); c.Dispose(); } crumbs.Controls.Clear();
             var paths = new List<string>();
             try
             {
@@ -247,17 +235,26 @@ namespace ProjectExplorer
             int available=Math.Max(0,crumbs.ClientSize.Width-U(Tokens.Space4));
             var widths=paths.Select((p,i)=>CrumbWidth(i==0?p.TrimEnd('\\'):DisplayName(p))).ToArray();
             var visible=Enumerable.Range(0,paths.Count).Where(i=>paths.Count<=3||i==0||i>=paths.Count-2).ToList();
-            while(visible.Count>1&&visible.Sum(i=>widths[i])+(visible.Count<paths.Count?U(Tokens.CrumbOverflowWidth):0)>available)
-                visible.Remove(visible.Where(i=>i!=paths.Count-1).OrderByDescending(i=>widths[i]).First());
+            Func<int> needed=()=>visible.Sum(i=>widths[i])+(visible.Count<paths.Count?U(Tokens.CrumbOverflowWidth):0);
+            while(needed()>available&&visible.Any(i=>i<paths.Count-2))
+                visible.Remove(visible.Where(i=>i<paths.Count-2).OrderByDescending(i=>widths[i]).First());
+            // The parent stays one click away: shorten it (with an ellipsis) before giving it up.
+            if(paths.Count>1&&visible.Contains(paths.Count-2)&&needed()>available)
+            {
+                int parent=paths.Count-2,current=paths.Count-1,floor=U(Tokens.CrumbMinWidth);
+                widths[parent]=Math.Max(floor,widths[parent]-(needed()-available));
+                if(needed()>available)widths[current]=Math.Max(floor,widths[current]-(needed()-available));
+                if(needed()>available)visible.Remove(parent);
+            }
             int used=0;
             if(visible.Count<paths.Count){int width=Math.Min(U(Tokens.CrumbOverflowWidth),Math.Max(1,available-U(Tokens.Space20*2)));var overflow=new ChromeButton("…","more_horiz"){IconOnly=true,Width=width,Height=U(Tokens.CrumbHeight),Margin=Padding.Empty,AccessibleName="상위 폴더 목록",BackColor=Palette.Address};overflow.Click+=delegate{ShowAncestorMenu(overflow);};crumbs.Controls.Add(overflow);used+=width;}
             foreach (int i in visible)
             {
                 int index = i; string text = i == 0 ? paths[i].TrimEnd('\\') : DisplayName(paths[i]); if (text.Length == 2 && text[1] == ':') text += "\\";
-                var b = new ChromeButton(text, null) { Chevron = i != paths.Count - 1, ForeColor = Palette.Muted, Width = CrumbWidth(text), Height = U(Tokens.CrumbHeight), Margin = Padding.Empty, BackColor = Palette.Address, Font = Font, AccessibleName = paths[i] };
+                var b = new ChromeButton(text, null) { Chevron = i != paths.Count - 1, ForeColor = Palette.Muted, Width = widths[i], Height = U(Tokens.CrumbHeight), Margin = Padding.Empty, BackColor = Palette.Address, Font = Font, AccessibleName = paths[i] };
                 if(i==paths.Count-1)b.Width=Math.Max(1,Math.Min(b.Width,available-used));used+=b.Width;
                 if(i==paths.Count-1){b.ForeColor=Palette.ProjectAccent;}
-                b.Click += delegate { if(index==crumbPaths.Length-1)EditAddress();else ClickCrumb(index); }; tips.SetToolTip(b,panes[activePane].PaneName+" · "+paths[i]+(i==paths.Count-1?" · 클릭하여 전체 경로 입력":" · 이 폴더로 이동")); crumbs.Controls.Add(b);
+                EnableCrumbPinDrag(b,paths[i]); b.Click += delegate { if(pinDragged==b)return; if(index==crumbPaths.Length-1)EditAddress();else ClickCrumb(index); }; tips.SetToolTip(b,panes[activePane].PaneName+" · "+paths[i]+(i==paths.Count-1?" · 클릭하여 전체 경로 입력":" · 이 폴더로 이동")); crumbs.Controls.Add(b);
             }
             crumbs.ResumeLayout(); tips.SetToolTip(crumbs, path + "\r\nCtrl+L: 전체 경로 입력");
         }
@@ -288,6 +285,7 @@ namespace ProjectExplorer
             if (key == (Keys.Alt | Keys.Right)) { Travel(0x8000); return true; }
             if (key == (Keys.Alt | Keys.Up)) { Travel(0x2000); return true; }
             if (key == Keys.F5) { RefreshView(); return true; }
+            if (key == (Keys.Control | Keys.F)) { FocusSearch(); return true; }
             if (key == Keys.F6) { SetActivePane((activePane + 1) % paneCount, true); return true; }
             if (key == (Keys.Control|Keys.Alt|Keys.Right)||key==(Keys.Control|Keys.Alt|Keys.Left)){int i=Array.IndexOf(ProjectIds,CurrentProjectId);SwitchProject(ProjectIds[(i+ProjectCount+((key&Keys.Right)==Keys.Right?1:-1))%ProjectCount]);return true;}
             return false;
@@ -299,6 +297,7 @@ namespace ProjectExplorer
             try
             {
                 ExplorerHost host = ActiveHost; string path = PanePath(panes[activePane]);
+                SyncFilter();UpdatePaneSummary();
                 empty.Visible = host == null; if (empty.Visible) empty.BringToFront();
                 if (!address.Visible && lastPath != path) { BuildCrumbs(path); lastPath = path; address.Text = path; }
                 title.Text = host == null ? "작업할 위치를 열어 보세요" : IsDemo(path) ? "임시 데모 프로젝트" : ShortName(path);
@@ -320,10 +319,11 @@ namespace ProjectExplorer
                     { selection.Text = ShortName(selectedPath); string extension = Path.GetExtension(selectedPath); metadata.Text = (string.IsNullOrEmpty(extension) ? "항목" : extension.ToUpperInvariant() + " 항목") + "  ·  메타데이터 확인 중"; LoadMetadata(selectedPath, version); }
                     tips.SetToolTip(selection, selectedPath.Length == 0 ? path : selectedPath);
                 }
+                if(host!=null&&host.PendingNotice!=null){notice=host.PendingNotice;host.PendingNotice=null;}
+                if(notice==ExplorerHost.VanishText&&(host==null||host.VanishAt==null||!string.Equals(host.VanishAt.TrimEnd('\\'),(host.LocationPath??"").TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)))notice="";
                 string loading=host!=null&&!string.IsNullOrEmpty(host.LoadStatus)?host.LoadStatus.Replace("\r\n"," · "):"";
-                status.Text = notice.Length > 0 ? notice :loading.Length>0?loading:count==0?"항목을 선택하면 정보를 표시합니다.":selection.Text+"  ·  "+metadata.Text;
+                status.Text = notice.Length > 0 ? notice :loading.Length>0?loading:FilterStatus!=null&&count==0?FilterStatus:count==0?"":selection.Text+"  ·  "+metadata.Text;
                 tips.SetToolTip(status,status.Text);
-                tips.SetToolTip(layoutButton,"분할 배치 변경 (1–4개)");
                 UpdateActionDock(host);
             }
             finally { updating = false; }

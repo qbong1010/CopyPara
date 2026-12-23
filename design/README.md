@@ -22,10 +22,10 @@ design/tokens.json 수정
 |---|---|---|
 | `colors.dark.<이름>`, `colors.light.<이름>` (`#RRGGBB`) | `Tokens.Dark.<이름>`, `Tokens.Light.<이름>` (`0xRRGGBB`) | `Palette` 기본 색 |
 | `groups.mix` | `Mix<이름>[Dark/Light]` (%) | `Palette` 파생 색 비율 (`Mix(a,b,p)`), 대비 보정 단계 |
-| `groups.contrast` | `ContrastTarget` | `ProjectAccent` 대비 목표 |
-| `groups.pane` (`color`) | `ProjectDefault`, `PaneMarkNeutral`, `Pane1..4` | 프로젝트·패널 식별 색 |
-| `groups.alpha` | `ShadowAlpha*`, `ScrollAlpha*` | 패널 그림자, 스크롤 thumb |
-| `groups.space` / `radius` / `stroke` / `font` / `size` / `icon` / `shadow` | 같은 이름의 상수 | 레이아웃·그리기 |
+| `groups.contrast` | `ContrastTarget`, `PaneStripeContrast` | `ProjectAccent` 대비 목표, 패널 칩 색 띠의 비텍스트 대비 목표 |
+| `groups.pane` (`color`) | `ProjectDefault`, `Pane1..4` | 프로젝트·패널 식별 색(패널 칩의 왼쪽 색 띠와 비활성 칩 틴트) |
+| `groups.alpha` | `ScrollAlpha*` | 스크롤 thumb |
+| `groups.space` / `radius` / `stroke` / `font` / `size` / `icon` / `text` | 같은 이름의 상수 | 레이아웃·그리기 |
 | `groups.padding` (`[왼, 위, 오, 아래]`) | `static readonly Padding` | 컨트롤 안쪽 여백·바깥 여백 |
 
 값이 `{ "dark": a, "light": b }`이면 `<이름>Dark`, `<이름>Light` 두 상수가 생긴다. 새 그룹을 추가할 때 `type`은 `int | float | double | color | padding` 중 하나다.
@@ -33,5 +33,5 @@ design/tokens.json 수정
 ## 코드에 남는 것
 
 - 고대비 모드: 모든 색은 `SystemColors`로 바뀐다(`AppTheme.cs`의 `Pick`).
-- 계산 공식: `Mix`, 상대 휘도, `AccentFor`(대비 보정), `PaneMark`, `Tokens.Scale`(= `U()`, `FontBody` 기준 배율이라 본문 글자 크기를 바꿔도 레이아웃 px는 그대로).
+- 계산 공식: `Mix`, 상대 휘도, `AccentFor`(대비 보정), `PaneChipFill`·`PaneChipInk`·`PaneStripe`(패널 칩 틴트·글자·색 띠 대비 보정), `Tokens.Scale`(= `U()`, `FontBody` 기준 배율이라 본문 글자 크기를 바꿔도 레이아웃 px는 그대로).
 - 파일 목록(IExplorerBrowser)은 Shell이 그리며 색 토큰만 받는다.

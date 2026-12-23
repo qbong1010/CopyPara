@@ -59,8 +59,8 @@ def lum(c): return .2126 * lin(c[0]) + .7152 * lin(c[1]) + .0722 * lin(c[2])
 
 pane_colors = [hx(named_colors[f"Pane{i}"]) for i in range(1, 5)]
 project = hx(named_colors["ProjectDefault"])
-neutral = hx(named_colors["PaneMarkNeutral"])
-def pane_mark(c): return tuple((c[j] + neutral[j]) // 2 for j in range(3))
+# Inactive pane chip fill (dark): Address tinted toward the pane colour (Palette.PaneChipFill).
+def pane_chip(c): return mix(hx(J["colors"]["dark"]["Address"]), c, TH("MixPaneChip", True))
 
 
 def theme(dark):
@@ -102,8 +102,6 @@ def swatch(name, c, note=""):
 def column(dark):
     P = theme(dark)
     css = ";".join(f"--{k}:{fmt(v)}" for k, v in P.items())
-    sh_a = TH("ShadowAlpha", dark)
-    sh = f"rgba(0,0,0,{sh_a / 255:.3f})"
     si = P["ScrollInk"]
     sa = (TH("ScrollAlphaRest", dark), TH("ScrollAlphaHot", dark))
     core = "".join(swatch(k, P[k]) for k in ["Background", "Surface", "Address", "Line", "Hover", "Text", "Muted", "Accent"])
@@ -119,11 +117,11 @@ def column(dark):
         swatch("RaisedBackground", P["RaisedBackground"], "Quick Drop"),
         swatch("InactiveText", P["InactiveText"]),
     ])
-    panes = "".join(f'<div class="pc"><i style="background:{fmt(c)}"></i><i style="background:{fmt(pane_mark(c))}"></i><span>패널 {n + 1}</span></div>' for n, c in enumerate(pane_colors))
+    panes = "".join(f'<div class="pc"><i style="background:{fmt(c)}"></i><i style="background:{fmt(pane_chip(c))}"></i><span>패널 {n + 1}</span></div>' for n, c in enumerate(pane_colors))
     ic = "".join(f'<div class="icn"><span class="ic">&#x{cp};</span><small>{n}</small></div>' for n, cp in icons)
     sp = "".join(f'<div class="spi"><div class="bar" style="width:{T(k)}px"></div><small>{k[5:]}</small></div>' for k in ["Space2", "Space4", "Space6", "Space8", "Space10", "Space12", "Space16", "Space20"])
     rad = "".join(f'<div class="rd"><div style="border-radius:{T(k)}px">{T(k)}</div><small>{k[6:]}</small></div>' for k in ["RadiusPane", "RadiusMenu", "RadiusControl", "RadiusItem", "RadiusBadge", "RadiusThumb"])
-    strokes = "".join(f'<div class="rd"><div style="border:{T(k)}px solid var(--ProjectAccent);border-radius:{T("RadiusControl")}px;background:var(--Surface)"></div><small>{k} {T(k)}</small></div>' for k in ["Hairline", "ActiveRing", "QuickDropRing"])
+    strokes = "".join(f'<div class="rd"><div style="border:{T(k)}px solid var(--ProjectAccent);border-radius:{T("RadiusControl")}px;background:var(--Surface)"></div><small>{k} {T(k)}</small></div>' for k in ["Hairline", "QuickDropRing"])
     types = [("FontTitle", "Display Bold", "기획 프로젝트", "font-family:var(--disp);font-weight:700"),
              ("FontBrand", "Text", "CopyPara", ""), ("FontEmpty", "Text Muted", "열린 탭이 없습니다", "color:var(--Muted)"),
              ("FontBody", "Text", "프로젝트 계획서 검토 의견.hwp", ""), ("FontBody", "Text Bold", "기획 · 활성 패널 제목", "font-weight:700"),
@@ -133,7 +131,7 @@ def column(dark):
     tp = "".join(f'<div class="tr"><em>Tokens.{k}<br><b>{T(k)}pt = {pt(T(k))}px</b> · {w}</em><span style="font-size:{pt(T(k))}px;{s}">{html.escape(t)}</span></div>' for k, w, t, s in types)
     dims = [("CaptionHeight", "ToolCaptionHeight"), ("SidebarWidth", "SidebarCollapsedWidth"), ("PlaceWidth", "PlaceHeight"),
             ("NavHeight", "AddressHeight"), ("PaneHeaderHeight", "PaneTitleHeight"), ("StatusHeight", "ControlHeight"),
-            ("ToolButton", "IconSize"), ("PaneGap", "ShadowOffset"), ("WaitingButtonWidth", "CrumbHeight")]
+            ("ToolButton", "IconSize"), ("PaneGap", "PaneClipInset"), ("WaitingButtonWidth", "CrumbHeight")]
     dim_rows = "".join(f"<tr><td>{a}</td><td>{T(a)}</td><td>{b}</td><td>{T(b)}</td></tr>" for a, b in dims)
     pad_rows = "".join(f"<tr><td>{k}</td><td colspan=3 class=mono>{' · '.join(map(str, v))}</td></tr>" for k, v in paddings.items())
     return f'''
@@ -141,7 +139,7 @@ def column(dark):
  <h2>{"다크" if dark else "라이트"} <small>Palette.IsDark = {"true" if dark else "false"} · 고대비 모드에서는 SystemColors로 대체</small></h2>
  <section><h3>기본 색 · tokens.json colors.{"dark" if dark else "light"}</h3><div class="row">{core}</div></section>
  <section><h3>파생 색 · Mix로 계산 (groups.mix)</h3><div class="row" style="gap:6px;flex-wrap:nowrap">{derived}</div></section>
- <section><h3>패널 색 · groups.pane / alpha</h3><div class="row">{panes}<div class="pc"><i style="background:{sh};outline:1px solid var(--Line)"></i><span>Shadow α{sh_a}</span></div><div class="pc"><i style="background:rgba({si[0]},{si[1]},{si[2]},{sa[0] / 255:.2f})"></i><i style="background:rgba({si[0]},{si[1]},{si[2]},{sa[1] / 255:.2f})"></i><span>스크롤 α{sa[0]}/{sa[1]}</span></div></div></section>
+ <section><h3>패널 색 · groups.pane / alpha</h3><div class="row">{panes}<div class="pc"><i style="background:rgba({si[0]},{si[1]},{si[2]},{sa[0] / 255:.2f})"></i><i style="background:rgba({si[0]},{si[1]},{si[2]},{sa[1] / 255:.2f})"></i><span>스크롤 α{sa[0]}/{sa[1]}</span></div></div></section>
  <section><h3>글자 · groups.font (Segoe UI Variable Text/Display → Segoe UI → 맑은 고딕)</h3>{tp}</section>
  <section class="two"><div><h3>간격 · groups.space</h3><div class="row" style="align-items:flex-end;gap:12px">{sp}</div></div>
   <div><h3>반경 · groups.radius</h3><div class="row" style="gap:8px">{rad}</div></div></section>
@@ -183,13 +181,13 @@ def column(dark):
     <div class="rowi hov"><img src="icons/pdf-small.png">착수 검토 체크리스트.pdf<span>RowHover</span></div>
     <div class="rowi sel"><img src="icons/hwp-small.png">프로젝트 계획서.hwp<span>SelectionActive</span></div>
     <div class="rowi"><img src="icons/xlsx-small.png">기초자료 목록.xlsx<span>2026-12-01</span></div>
-    <div class="cap">활성 패널 · RadiusPane {T("RadiusPane")} · ActiveRing {T("ActiveRing")} · 헤더 {T("PaneHeaderHeight")} · 번호 칩 + 탭(Address, RadiusItem)</div></div>
+    <div class="cap">활성 패널 · RadiusPane {T("RadiusPane")} · CardRing 액센트 외곽선(비활성은 CardLine 1px) · 헤더 {T("PaneHeaderHeight")} · 번호 칩 + 탭(Address, RadiusItem)</div></div>
    <div class="pane"><div class="ph"><span class="chip idle">02</span><b class="single">작업 자료</b><span class="ic add">&#xE710;</span></div>
     <div class="rowi"><img src="icons/folder-small.png">참고 문서<span>2026-12-02</span></div>
     <div class="rowi isel"><img src="icons/docx-small.png">자료 요청 이력.docx<span>SelectionInactive</span></div>
     <div class="rowi"><img src="icons/pdf-small.png">작업 자료 기록.pdf<span>2026-12-01</span></div>
     <div class="scroll"><i></i></div>
-    <div class="cap">비활성 패널 · Hairline Line · 번호 칩은 Muted · 그림자 ShadowOffset {T("ShadowOffset")}</div></div>
+    <div class="cap">비활성 패널 · 테두리·그림자 없음(PaneGap과 Surface/Background 차이로 구분) · 번호 칩은 Muted</div></div>
   </div>
   <div class="status">18개 항목 · 1개 선택 · 프로젝트 계획서.hwp<span>StatusHeight {T("StatusHeight")} · FontCaption · 위 Hairline</span></div>
  </section>
@@ -231,8 +229,8 @@ section{{margin-top:16px}}h3{{margin:0 0 8px;font-size:{pt(T("FontSection"))}px;
 .mi:not(.on) span{{margin-left:22px}}.mi.on{{background:var(--Hover)}}.menu hr{{border:0;border-top:1px solid var(--Line);margin:3px 8px}}
 .wait{{width:230px;height:150px;background:var(--Surface);border:1px solid var(--Line);border-radius:{T("RadiusPane")}px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}}
 .wb{{width:{px("WaitingButtonWidth")};height:{px("ControlHeight")};border-radius:{T("RadiusControl")}px;background:var(--Address);display:flex;align-items:center;justify-content:center;gap:12px;padding-left:10px}}.key{{border:1px solid var(--Line);border-radius:{T("RadiusBadge")}px;font-size:10.5px;padding:1px 4px;color:var(--Muted)}}.wp{{color:var(--Muted);font-size:11px}}
-.pane{{flex:1;min-width:0;background:var(--Surface);border:1px solid var(--Line);border-radius:{T("RadiusPane")}px;box-shadow:0 {T("ShadowOffset")}px 0 rgba(0,0,0,.25);overflow:hidden;position:relative;padding-bottom:6px}}
-.pane.active{{border:{T("ActiveRing")}px solid var(--ProjectAccent)}}.ph{{height:{px("PaneHeaderHeight")};background:var(--Surface);border-bottom:1px solid var(--Line);display:flex;align-items:center;gap:6px;padding:{pad("PaneHeaderPadding")}}}
+.pane{{flex:1;min-width:0;background:var(--Surface);border-radius:{T("RadiusPane")}px;overflow:hidden;position:relative;padding-bottom:6px}}
+.pane.active{{box-shadow:inset 0 0 0 {px("CardRing")} var(--ProjectAccent)}}.ph{{height:{px("PaneHeaderHeight")};background:var(--Surface);border-bottom:1px solid var(--Line);display:flex;align-items:center;gap:6px;padding:{pad("PaneHeaderPadding")}}}
 .ph .add{{margin-left:auto;color:var(--QuietIcon);width:26px;text-align:center}}.single{{font-weight:700;padding:0 4px}}.strip{{display:flex;gap:2px}}
 .tab{{height:{px("PaneTitleHeight")};display:flex;align-items:center;padding:0 9px;color:var(--Muted);border-radius:{T("RadiusItem")}px}}.tab.sel{{background:var(--Address);color:var(--Text);font-weight:700}}
 .rowi{{height:28px;display:flex;align-items:center;gap:7px;padding:0 10px;margin:1px 4px;border-radius:4px}}.rowi img{{width:16px;height:16px}}.rowi span{{margin-left:auto;color:var(--Muted);font-size:11px}}

@@ -18,6 +18,7 @@ namespace ProjectExplorer
         readonly ScrollOverlay scroll;
         public ExplorerHost() { dark.ConfigureColumns=SetColumnProfile;dark.ResolveName=FullItemName;scroll=new ScrollOverlay(this,delegate{return ListWindow;},delegate{dark.ViewportMoved();ApplyTheme();});dark.FilePainted+=delegate{if(FirstFilePaintMs<0&&navigationTime!=null)FirstFilePaintMs=navigationTime.Elapsed.TotalMilliseconds;};dark.NamesPainted+=delegate{if(FirstNamePaintMs<0&&navigationTime!=null){FirstNamePaintMs=navigationTime.Elapsed.TotalMilliseconds;scroll.SyncFirstPaint();}}; }
         internal int PaintedNameRows{get{return dark.PaintedNameRows;}}
+        internal int OverlayRowsPainted{get{return dark.OverlayRowsPainted;}}
         internal double FirstNamePaintMs=-1;
         internal ScrollOverlay Scrollbars {get{return scroll;}}
         internal string ThemeStatus { get { return dark.Status; } }
@@ -31,6 +32,9 @@ namespace ProjectExplorer
         internal HostDropHistory DropHistory{get{return dropHistory;}}
         internal void ShowFileMenu(Point screen,bool keyboard){if(fileMenu==null)fileMenu=new HostFileMenu(this);fileMenu.Attach();fileMenu.Show(screen,keyboard);}
 
+        // Both answer conservatively: an unreadable view still blocks undo.
+        internal bool MayHaveSelection(){try{return ItemCount(true)>0;}catch(Exception){return true;}}
+        internal bool WatchRename(){try{if(fileMenu==null)fileMenu=new HostFileMenu(this);fileMenu.Attach();return fileMenu.Watching;}catch(Exception){return false;}}
         internal void SetPaneActive(bool active){dark.SetPaneActive(active);}
         internal void RefreshPaletteNow(){if(!initialized||stopping||Disposing||IsDisposed)return;BackColor=Palette.Surface;ApplyTheme();dark.RefreshPaletteNow(Visible);scroll.Update();if(IsHandleCreated&&Visible)Native.RedrawWindow(Handle,IntPtr.Zero,IntPtr.Zero,0x585);}
         internal void ApplyTheme() { if (initialized&&!stopping&&!Disposing&&!IsDisposed&&!ClosingOwner) try {
@@ -84,7 +88,7 @@ namespace ProjectExplorer
 
         public int Travel(uint flags)
         {
-            return StartNativeTravel(flags);
+            return GuardedTravel(flags);
         }
 
         public object View(Guid iid)
@@ -256,7 +260,13 @@ namespace ProjectExplorer
             Keys key=(Keys)m.WParam.ToInt32()|Control.ModifierKeys;
             if(AppFileCommands.Key(host,m.HWnd,key))return true;
             if(!AppFileCommands.TextEditor(m.HWnd)&&(key==Keys.Apps||key==(Keys.Shift|Keys.F10))){host.ShowFileMenu(Point.Empty,true);return true;}
-            if(!AppFileCommands.TextEditor(m.HWnd)&&(key==Keys.Delete||key==(Keys.Shift|Keys.Delete)||key==Keys.F2)&&!AppFileCommands.Unsupported(host,"Windows 파일 삭제·이름 변경은 이동 되돌리기의 대상이 아닙니다."))return true;
+            // Only a key that can change files blocks the journal. Rename is judged
+            // when the label edit is committed; the key blocks only if unobservable.
+            if(!AppFileCommands.TextEditor(m.HWnd)&&(((key==Keys.Delete||key==(Keys.Shift|Keys.Delete))&&host.MayHaveSelection())||(key==Keys.F2&&!host.WatchRename()))){
+                var files=key!=Keys.F2&&host.CanInteract?AppFileCommands.DeletionSnapshot(host):null;string barrier;
+                if(!AppFileCommands.Unsupported(host,"Windows 파일 삭제·이름 변경은 이동 되돌리기의 대상이 아닙니다.",out barrier))return true;
+                if(files!=null){try{AppFileCommands.WithdrawCancelledDelete(host,barrier,files,HostFileMenu.DeleteSelection(host,key!=Keys.Delete));}catch(Exception ex){AppFileCommands.Notice(host,"삭제를 실행하지 못했습니다 · "+ex.Message);}return true;}
+            }
             if (form.HandleShortcut((Keys)m.WParam.ToInt32() | Control.ModifierKeys)) return true;
             // A loading/retry button has no current IShellView yet. Keep managed
             // keys in WinForms and suppress file verbs on the covered old view.

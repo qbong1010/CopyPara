@@ -38,10 +38,10 @@ namespace ProjectExplorer
                     var combo=Children(overlay).OfType<ComboBox>().First(c=>c.AccessibleName=="연락처 선택");combo.SelectedIndex=1;
                     var name=Children(overlay).OfType<TextBox>().First(t=>t.AccessibleName=="이름");Check("contact_existing_read",name.Text=="시험 담당자",name.Text);
                     SendMessage(name.Handle,0xC,IntPtr.Zero,"합성 검토자 v2");var update=Children(overlay).OfType<Button>().First(b=>b.Text=="이 연락처를 편집 목록에 반영");var flow=Children(overlay).OfType<FlowLayoutPanel>().First();flow.ScrollControlIntoView(update);await Click(update);
-                    var save=Children(overlay).OfType<Button>().First(b=>b.Text=="연락처·관리 변경 저장");flow.ScrollControlIntoView(save);await Click(save);
+                    var save=Children(overlay).OfType<Button>().First(b=>b.Text=="변경 저장");await Click(save);
                     string saved=File.ReadAllText(settings);Check("contact_real_input_click_atomic_save",saved.Contains("합성 검토자 v2")&&File.Exists(settings+".bak"),"WM_SETTEXT and posted mouse down/up; synthetic JSON only");
                     combo.SelectedIndex=1;Check("contact_copies_accessible",Children(overlay).OfType<Button>().Count(b=>new[]{"역할·이름 복사","메일 복사","전화 복사"}.Contains(b.AccessibleName))==3,"Buttons inspected; clipboard not changed");
-                    foreach(string theme in new[]{"light","dark"}){Call("SetAppTheme",theme);flow.ScrollControlIntoView(save);await Task.Delay(180);Capture(theme+"_연락처_명시적복사");}
+                    foreach(string theme in new[]{"light","dark"}){Call("SetAppTheme",theme);flow.ScrollControlIntoView(update);await Task.Delay(180);Capture(theme+"_연락처_명시적복사");}
                     var index=Children(form).First(c=>c.GetType().Name=="ProjectIndex");var info=index.AccessibilityObject.GetChild(index.AccessibilityObject.GetChildCount()-1);Check("management_info_accessible_button",info.Role==AccessibleRole.PushButton&&info.Name.Contains("Alt+I"),info.Name);
                     Check("llm_panel_header_accessible_button",Children(form).OfType<Button>().Any(b=>(b.AccessibleName??"").Contains("AI 도우미")),"native WinForms button");
                     await Click(Children(overlay).OfType<Button>().First(b=>b.Text=="×"));Check("management_contact_close_mouse",form.GetType().GetProperty("ProductOverlay",Flags).GetValue(form,null)==null,"posted mouse close");

@@ -19,8 +19,7 @@ namespace ProjectExplorer
         readonly double[] ratios = { .5, .5, .5 };
         int activePane, paneCount = 1, savedCount = 1;
         bool arranging;
-        ChromeButton layoutButton;
-        PaneGrid paneGrid;
+        ChromeButton split4Button,split2Button;
         ContextMenuStrip layoutMenu;
         string settingsError = "";
         bool legacyMigration;
@@ -62,8 +61,7 @@ namespace ProjectExplorer
             int index = i;
             var p = new ExplorerPane { PaneName = "패널 " + (i+1), PaneColor = colors[i], Position=i+1 };
             p.Header.Click += delegate { if(project==currentProject) SetActivePane(index, true); };
-            p.Configure.Click += delegate { if(project==currentProject) { SetActivePane(index, false); EditPane(index); } };
-            p.Assistant.Click += delegate { if(project==currentProject){SetActivePane(index,false);OpenAssistant();} };
+            p.Configure.Click += delegate { if(project==currentProject) { SetActivePane(index, false); ShowPaneMenu(index); } };
             p.Strip.MouseDown += delegate { if(project==currentProject) SetActivePane(index, false); };
             p.Strip.Enter += delegate { if(project==currentProject) SetActivePane(index, false); };
             p.Strip.AddRequested += delegate { if(project==currentProject) { SetActivePane(index, false); NewTab(); } };
@@ -205,8 +203,7 @@ namespace ProjectExplorer
         {
             bool projectChanged=currentProject!=null&&Palette.ProjectColor.ToArgb()!=currentProject.State.Color;
             if(currentProject!=null)Palette.ProjectColor=Color.FromArgb(currentProject.State.Color);
-            if(layoutButton!=null){layoutButton.Glyph="expand_more";layoutButton.IconOnly=true;layoutButton.Text="";}
-            if(paneGrid!=null)paneGrid.Invalidate();
+            MarkLayoutButtons();
             addressBox.BackColor=addressContent.BackColor=address.BackColor=crumbs.BackColor=Palette.Address;addressBox.Invalidate();
             if(scopeBadge!=null){scopeBadge.Text="패널 "+(activePane+1);scopeBadge.Width=((TargetBadge)scopeBadge).PreferredChipWidth;scopeBadge.AccessibleName="뒤로·위로·주소 이동을 패널 "+(activePane+1)+"에 적용";scopeBadge.BackColor=Palette.Address;scopeBadge.ForeColor=Palette.Muted;tips.SetToolTip(scopeBadge,scopeBadge.AccessibleName+" · "+panes[activePane].PaneName);scopeBadge.Invalidate();}
             lastPath="";
@@ -216,15 +213,19 @@ namespace ProjectExplorer
                 // A focus change must not resize the Shell client or refit its columns.
                 p.Padding = new Padding(Math.Max((int)Tokens.PaneClipInset,(int)Math.Round(Tokens.PaneClipInset*DeviceDpi/96f)));
                 p.ActiveFrame=active;p.BackColor=Palette.Surface;p.Invalidate();
+                // The accent ring around the card marks the active pane (ExplorerPane.OnPaint).
                 Color head=Palette.HeaderSurface;
                 p.Header.Parent.BackColor=head;
                 p.Strip.BackColor=head;p.Configure.BackColor=head;
-                p.Strip.PaneActive=active;p.Strip.PaneTint=p.PaneColor;p.Strip.Invalidate();
-                p.Header.Text = p.Position.ToString("D2");
+                p.Strip.PaneActive=active;p.Strip.Invalidate();
+                // Plain number: accent on the active pane, muted otherwise. Only a colour the user chose adds a stripe.
+                bool custom=p.PaneColor.ToArgb()!=Palette.PaneColors[i].ToArgb();
+                Color fill=head;
+                p.Header.Fill=fill;p.Header.Ink=active?Palette.ChipInk:Palette.Muted;p.Header.Striped=custom;p.Header.Stripe=Palette.PaneStripe(p.PaneColor,fill);
+                p.Header.Active=active;p.FitHeader();p.UpdateEmphasis();
                 tips.SetToolTip(p.Header,p.PaneName);tips.SetToolTip(p.Configure,p.PaneName+" · 이름과 색 설정");
-                p.Header.Active = active; p.Header.Invalidate();
+                p.Header.Invalidate();
                 p.Header.ForeColor = SystemInformation.HighContrast ? SystemColors.WindowText : Palette.Text;
-                Color c=p.PaneColor;p.ColorMark.BackColor = Palette.PaneMark(c);
                 p.Header.AccessibleName = p.PaneName + (active ? ", 활성 탐색 패널" : ", 탐색 패널");
                 foreach(TabPage page in p.Tabs.TabPages){var host=page.Tag as ExplorerHost;if(host!=null){host.SetPaneActive(active);if(projectChanged&&p.Opened)host.ApplyTheme();}}
             }
@@ -244,6 +245,8 @@ namespace ProjectExplorer
         internal void SetPaneCount(int count, bool populate = true)
         {
             count=Math.Max(1,Math.Min(4,count));
+            // A new split stays lazy: a user layout change cancels any pending restore reopen.
+            if(populate)CancelVisibleOpen();
             CaptureRatios();
             bool focused = panes.Any(p=>p.ContainsFocus);
             arranging=true; workspace.SuspendLayout();
@@ -301,7 +304,13 @@ namespace ProjectExplorer
             catch(InvalidOperationException) { } finally { arranging=before; }
         }
         void ApplyRatios() { foreach(var s in splits.AsEnumerable().Reverse()) ApplyRatio(s); }
-        void ShowLayoutMenu()
+        void MarkLayoutButtons()
+        {
+            if(split4Button==null)return;
+            if(split4Button.Active!=(paneCount==4)){split4Button.Active=paneCount==4;split4Button.Invalidate();}
+            if(split2Button.Active!=(paneCount==2)){split2Button.Active=paneCount==2;split2Button.Invalidate();}
+        }
+        void ShowLayoutMenu(Control anchor)
         {
             if(layoutMenu==null)
             {
@@ -318,7 +327,14 @@ namespace ProjectExplorer
                 Disposed+=delegate { layoutMenu.Dispose(); layoutMenu=null; };
             }
             for(int i=0;i<4;i++) ((ToolStripMenuItem)layoutMenu.Items[i]).Checked=i+1==paneCount;
-            layoutMenu.Show(layoutButton,new Point(0,layoutButton.Height));
+            layoutMenu.Show(anchor,new Point(0,anchor.Height));
+        }
+        void ShowPaneMenu(int index)
+        {
+            var anchor=panes[index].Configure;var menu=new ContextMenuStrip{Renderer=new DarkMenuRenderer()};
+            menu.Items.Add("이름과 색 설정…",null,delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)EditPane(index);});});
+            menu.Items.Add("AI 도우미 (Ctrl+K)",null,delegate{BeginInvoke((MethodInvoker)delegate{if(!IsDisposed){SetActivePane(index,false);OpenAssistant();}});});
+            CloseSidebarMenu(menu);menu.Show(anchor,new Point(0,anchor.Height));
         }
         void EditPane(int index)
         {
@@ -341,14 +357,26 @@ namespace ProjectExplorer
         internal readonly TabControl Tabs=new ViewPages { Dock=DockStyle.Fill, BackColor=Palette.Surface };
         internal readonly TabStrip Strip;
         internal readonly PaneChip Header=new PaneChip { Dock=DockStyle.Fill, TextAlign=ContentAlignment.MiddleLeft, Cursor=Cursors.Hand };
-        internal readonly Panel ColorMark=new PaneColorLine { Dock=DockStyle.Left, Width=14 };
-        internal readonly Button Configure=new ChromeButton("…","more_horiz") { IconOnly=true, Dock=DockStyle.Right, Width=Tokens.PaneConfigureWidth, AccessibleName="패널 이름과 색 설정" };
-        internal readonly Button Assistant=new ChromeButton("✨",null) { Dock=DockStyle.Right, Width=Tokens.PaneAssistantWidth, AccessibleName="이 패널의 AI 도우미, Ctrl+K" };
+        internal readonly Button Configure=new ChromeButton("…","more_horiz") { IconOnly=true, Dock=DockStyle.Right, Width=Tokens.PaneConfigureWidth, AccessibleName="패널 메뉴 · 이름과 색, AI 도우미" };
         internal bool Opened;
         internal bool ActiveFrame;
+        bool hot;
+        // The "+" and "..." stay quiet until this is the active pane or the pointer is over its header
+        // (the file list is a Shell window and does not report hover to us).
+        internal void UpdateEmphasis()
+        {
+            bool strong=ActiveFrame||hot;
+            if(Strip.Strong!=strong){Strip.Strong=strong;Strip.Invalidate();}
+            var button=Configure as ChromeButton;if(button!=null&&button.Faint==strong){button.Faint=!strong;button.Invalidate();}
+        }
+        void TrackHover(Control c)
+        {
+            c.MouseEnter+=delegate{if(!hot){hot=true;UpdateEmphasis();}};
+            c.MouseLeave+=delegate{if(hot&&!head.RectangleToScreen(head.ClientRectangle).Contains(Cursor.Position)){hot=false;UpdateEmphasis();}};
+        }
         internal int Position {get;set;}
         internal readonly Panel Waiting = new Panel { Dock=DockStyle.Fill };
-        readonly Button waitingText = new WaitingButton { Dock=DockStyle.Fill,AccessibleName="대기 패널 열기",Padding=new Padding(20),Cursor=Cursors.Hand };
+        readonly WaitingButton waitingText = new WaitingButton { Dock=DockStyle.Fill,AccessibleName="대기 패널 열기",Padding=new Padding(20),Cursor=Cursors.Hand };
         readonly Panel head=new PaneHead { Dock=DockStyle.Top, Height=Tokens.PaneHeaderHeight, BackColor=Palette.Background,Padding=Tokens.PaneHeaderPadding };
         internal event EventHandler OpenRequested;
         internal string PaneName;
@@ -358,53 +386,117 @@ namespace ProjectExplorer
         {
             Strip=new TabStrip(Tabs) { Dock=DockStyle.Fill, Height=Tokens.PaneHeaderHeight };
             var header=head;
-            Configure.AccessibleName="패널 이름과 색 설정";
-            Header.Dock=DockStyle.Left;Header.Width=Tokens.PaneChipColumn;ColorMark.Visible=false;
+            Header.Dock=DockStyle.Left;Header.Width=Tokens.PaneChipColumn;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-            header.Controls.Add(Strip); header.Controls.Add(Header); header.Controls.Add(Configure);header.Controls.Add(Assistant);
+            header.Controls.Add(Strip); header.Controls.Add(Header); header.Controls.Add(Configure);
+            TrackHover(header);TrackHover(Strip);TrackHover(Header);TrackHover(Configure);
+            ((ChromeButton)Configure).Faint=true;
             Waiting.Controls.Add(waitingText);waitingText.Click+=delegate { if(OpenRequested!=null) OpenRequested(this,EventArgs.Empty); };
             Controls.Add(Tabs); Controls.Add(Waiting); Controls.Add(header);
-            SizeChanged+=delegate { Header.Width=(int)Math.Round(Tokens.PaneChipColumn*DeviceDpi/96f); };
-            Layout+=delegate {RoundedSurface.ClipChildren(this,Tokens.RadiusPane*DeviceDpi/96f,Tokens.PaneClipInset*DeviceDpi/96f);};
+            head.SizeChanged+=delegate { FitHeader(); };
+            DpiChangedAfterParent+=delegate { FitHeader(); };
         }
+        // The Layout event fires before docking moves the children, so clip only after base.OnLayout.
+        protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);RoundedSurface.ClipChildren(this,Tokens.RadiusPane*DeviceDpi/96f,Tokens.PaneClipInset*DeviceDpi/96f);}
+        internal bool HasCustomName { get { return !string.IsNullOrWhiteSpace(PaneName)&&PaneName.Trim()!="패널 "+Position; } }
+        // "01 기획" for a renamed pane (name cut to PaneChipNameMax text elements), "01" otherwise.
+        // When the name would leave the tab strip under PaneStripMinWidth, the chip falls back to the number.
+        internal void FitHeader()
+        {
+            string number=Position.ToString("D2");float s=DeviceDpi/96f;
+            int column=(int)Math.Round(Tokens.PaneChipColumn*s),gap=(int)Math.Round(Tokens.Space4*s);
+            int numberWidth=Math.Max(column,Header.ChipWidth(number)+gap);
+            string text=number;int width=numberWidth;
+            if(HasCustomName)
+            {
+                string full=number+" "+ClipName(PaneName.Trim());int fullWidth=Math.Max(column,Header.ChipWidth(full)+gap);
+                int strip=head.ClientSize.Width-head.Padding.Horizontal-Configure.Width-fullWidth;
+                if(strip>=Tokens.Scale(Tokens.PaneStripMinWidth,Strip.Font)){text=full;width=fullWidth;}
+            }
+            Header.Compact=HasCustomName&&text==number;
+            if(Header.Text!=text)Header.Text=text;
+            if(Header.Width!=width)Header.Width=width;
+            Header.Invalidate();
+        }
+        static string ClipName(string name)
+        {
+            var t=new System.Globalization.StringInfo(name);int max=Tokens.PaneChipNameMax;
+            return t.LengthInTextElements<=max?name:t.SubstringByTextElements(0,max-1).TrimEnd()+"…";
+        }
+        // Every waiting reset starts with the open button; only the restore scheduler marks a pane
+        // as auto-opening, and its cancel path clears the mark again.
         internal void ShowWaiting(string path)
-        { Opened=false;foreach(TabPage page in Tabs.TabPages){var host=page.Tag as ExplorerHost;if(host!=null)host.Visible=false;}waitingText.Text="패널 열기\r\n\r\n"+path;waitingText.AccessibleDescription=path;waitingText.ForeColor=Palette.Text;Waiting.BackColor=Palette.Surface;Waiting.Visible=true;Waiting.BringToFront(); }
-        internal void ShowFiles(){Opened=true;Waiting.Visible=false;Tabs.Visible=true;if(ActiveHost!=null)ActiveHost.Visible=true;}
-        protected override void OnPaint(PaintEventArgs e){float s=DeviceDpi/96f;e.Graphics.Clear(Palette.Background);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;float o=Tokens.ShadowOffset*s;using(var shadow=Palette.Round(new RectangleF(s,s+o,Width-2*s,Height-2*s),Tokens.RadiusPane*s))using(var b=new SolidBrush(Palette.Shadow))e.Graphics.FillPath(b,shadow);using(var card=Palette.Round(new RectangleF(s,s,Width-2*s,Height-2*s-o),Tokens.RadiusPane*s)){using(var b=new SolidBrush(Palette.Surface))e.Graphics.FillPath(b,card);using(var pen=new Pen(ActiveFrame?Palette.ProjectAccent:Palette.PanelEdge,(ActiveFrame?Tokens.ActiveRing:Tokens.Hairline)*s))e.Graphics.DrawPath(pen,card);}}
+        { Opened=false;foreach(TabPage page in Tabs.TabPages){var host=page.Tag as ExplorerHost;if(host!=null)host.Visible=false;}waitingPath=path;waitingText.Opening=false;ApplyWaiting();waitingText.ForeColor=Palette.Text;Waiting.BackColor=Palette.Surface;Waiting.Visible=true;Waiting.BringToFront(); }
+        internal void ShowFiles(){Opened=true;waitingText.Opening=false;Waiting.Visible=false;Tabs.Visible=true;if(ActiveHost!=null)ActiveHost.Visible=true;}
+        string waitingPath="";
+        // A pane the restore scheduler will open by itself shows a quiet "여는 중…" without the button,
+        // so the placeholder does not flash a call to action. Enter or a click still opens it at once.
+        internal bool AutoOpening
+        {
+            get{return !Opened&&waitingText.Opening;}
+            set{if(Opened||waitingText.Opening==value)return;waitingText.Opening=value;ApplyWaiting();}
+        }
+        void ApplyWaiting()
+        {
+            bool opening=waitingText.Opening;
+            waitingText.Text=(opening?"여는 중…":"패널 열기")+"\r\n\r\n"+waitingPath;
+            waitingText.AccessibleName=opening?"패널 여는 중":"대기 패널 열기";waitingText.AccessibleDescription=waitingPath;
+            waitingText.Cursor=opening?Cursors.Default:Cursors.Hand;waitingText.Invalidate();
+        }
+        // Card: a rounded surface with no outline; only the active pane gets the thin accent ring
+        // (high contrast keeps a hairline on the others). The stroke stays inside PaneClipInset,
+        // so the clipped children never cover it.
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            float s=DeviceDpi/96f;e.Graphics.Clear(Palette.Background);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var card=Palette.Round(new RectangleF(0,0,Width,Height),Tokens.RadiusPane*s))
+            {
+                using(var b=new SolidBrush(Palette.Surface))e.Graphics.FillPath(b,card);
+                if(!ActiveFrame&&!SystemInformation.HighContrast)return;
+                float width=(ActiveFrame?Tokens.CardRing:Tokens.Hairline)*s,half=width/2;
+                using(var edge=Palette.Round(new RectangleF(half,half,Width-width,Height-width),Tokens.RadiusPane*s-half))using(var pen=new Pen(ActiveFrame?(SystemInformation.HighContrast?SystemColors.Highlight:Palette.ProjectAccent):Palette.CardLine,width))e.Graphics.DrawPath(pen,edge);
+            }
+        }
         protected override void Dispose(bool disposing) { base.Dispose(disposing); if(disposing) BoldFont.Dispose(); }
     }
-    // Pane header strip: panel colour with a hairline under it (Onlook .pane-header border-bottom).
-    // PaneHeaderPadding keeps one px at the bottom so the docked children never cover the line.
+    // Pane header strip: panel colour, no rule under it (the list's own column header separates it).
+    // PaneHeaderPadding keeps one px at the bottom so the docked children keep their spacing.
     internal sealed class PaneHead:Panel
     {
         internal PaneHead(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);}
-        protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(BackColor);using(var pen=new Pen(Palette.Line))e.Graphics.DrawLine(pen,0,Height-1,Width,Height-1);}
+        protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(BackColor);}
     }
-    // Pane number chip "01" (Onlook .pane-label): accent 13% on the panel for the active pane,
-    // a quiet Address chip for the others so only one pane carries the accent.
+    // Pane label "01" or "01 기획": plain text with no plate. The active pane's number takes the accent,
+    // the others stay muted. A pane whose colour the user changed gets a PaneStripeWidth bar in that
+    // colour at the left edge (Fill is only the surface the ink and stripe are judged against).
     internal sealed class PaneChip:Label
     {
-        internal bool Active;Font chipFont;
+        internal bool Active;
+        // Number only because the name would squeeze the tab strip (probe and capture evidence).
+        internal bool Compact;
+        internal bool Striped;
+        internal Color Fill=Palette.Address,Ink=Palette.Muted,Stripe=Palette.Muted;
+        Font chipFont;
+        const TextFormatFlags Flags=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+        Font ChipFont{get{return UiFonts.Relative(ref chipFont,Font,Tokens.FontChip,Active?FontStyle.Bold:FontStyle.Regular);}}
+        int StripeWidth{get{return Math.Max(1,(int)Math.Round(Tokens.PaneStripeWidth*DeviceDpi/96f));}}
+        internal int ChipWidth(string text){return TextRenderer.MeasureText(text,ChipFont,Size.Empty,Flags).Width+(int)Math.Round(Tokens.PaneChipPadding.Horizontal*DeviceDpi/96f)+StripeWidth;}
         protected override void Dispose(bool disposing){if(disposing&&chipFont!=null)chipFont.Dispose();base.Dispose(disposing);}
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent!=null?Parent.BackColor:Palette.Surface);Font font=UiFonts.Relative(ref chipFont,Font,Tokens.FontChip,FontStyle.Bold);
-            var flags=TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
-            Size text=TextRenderer.MeasureText(e.Graphics,Text,font,Size.Empty,flags);float s=DeviceDpi/96f;
-            var pad=Tokens.PaneChipPadding;int w=text.Width+(int)Math.Round(pad.Horizontal*s),h=text.Height+(int)Math.Round(pad.Vertical*s);
-            var chip=new Rectangle(0,(Height-h)/2,Math.Min(Width-1,w),h);
+            e.Graphics.Clear(Parent!=null?Parent.BackColor:Palette.Surface);Font font=ChipFont;
+            Size text=TextRenderer.MeasureText(e.Graphics,Text,font,Size.Empty,Flags);float s=DeviceDpi/96f;
+            int h=text.Height+(int)Math.Round(Tokens.PaneChipPadding.Vertical*s),stripe=StripeWidth;
+            var chip=new Rectangle(0,(Height-h)/2,Math.Min(Width-1,ChipWidth(Text)),h);
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using(var path=Palette.Round(chip,Tokens.RadiusBadge*s))using(var b=new SolidBrush(Active?Palette.ChipFill:Palette.Address))e.Graphics.FillPath(b,path);
-            TextRenderer.DrawText(e.Graphics,Text,font,chip,Active?Palette.ChipInk:Palette.Muted,flags|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+            if(Striped)using(var path=Palette.Round(new Rectangle(chip.Left,chip.Top,stripe,chip.Height),stripe/2f))using(var b=new SolidBrush(Stripe))e.Graphics.FillPath(b,path);
+            var label=Striped?new Rectangle(chip.Left+stripe,chip.Top,Math.Max(1,chip.Width-stripe),chip.Height):chip;
+            TextRenderer.DrawText(e.Graphics,Text,font,label,Ink,Flags|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
         }
     }
     internal sealed class PanelDot:Panel
     {
         protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent.BackColor);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;using(var b=new SolidBrush(BackColor))e.Graphics.FillEllipse(b,(Width-6)/2,(Height-6)/2,6,6);}
-    }
-    internal sealed class PaneColorLine:Panel
-    {
-        protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent.BackColor);using(var b=new SolidBrush(BackColor))e.Graphics.FillRectangle(b,4,9,3,Math.Max(1,Height-18));}
     }
     internal sealed class WaitingButton:Button
     {
@@ -413,8 +505,21 @@ namespace ProjectExplorer
         internal WaitingButton(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);}
         protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
         protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
-        protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);pathTip.SetToolTip(this,Text+"\r\nEnter / Space · 다음 패널 F6");}
-        protected override void OnPaint(PaintEventArgs e){Color bg=Palette.Surface;e.Graphics.Clear(bg);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;string[] lines=Text.Split(new[]{"\r\n\r\n"},StringSplitOptions.None);int y=Math.Max(10,Height/2-36);int bw=Tokens.WaitingButtonWidth,bh=Tokens.ControlHeight,kw=Tokens.WaitingKeyWidth,kh=Tokens.WaitingKeyHeight;var action=new Rectangle(Math.Max(Tokens.Space8,(Width-bw)/2),y,Math.Min(bw,Width-2*Tokens.Space8),bh);using(var path=Palette.Round(action,Tokens.RadiusControl))using(var b=new SolidBrush(hover?Palette.ProjectTint:Palette.Address))e.Graphics.FillPath(b,path);TextRenderer.DrawText(e.Graphics,"패널 열기",Font,new Rectangle(action.Left+Tokens.Space10,y,Math.Max(1,action.Width-kw-Tokens.Space8-Tokens.Space10-5),bh),Palette.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);var key=new Rectangle(action.Right-kw-Tokens.Space8,y+(bh-kh)/2,kw,kh);using(var path=Palette.Round(key,Tokens.RadiusBadge))using(var pen=new Pen(Palette.Line))e.Graphics.DrawPath(pen,path);TextRenderer.DrawText(e.Graphics,"Enter",Font,key,Palette.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);if(lines.Length>1)TextRenderer.DrawText(e.Graphics,lines[1],Font,new Rectangle(18,y+44,Math.Max(1,Width-36),28),Palette.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PathEllipsis);if(Focused)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(action,3,3),Palette.Text,bg);}
+        // Restore will open this pane by itself: draw a quiet status line instead of the open button.
+        internal bool Opening;
+        protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);pathTip.SetToolTip(this,Opening?Text.Replace("\r\n\r\n","\r\n"):Text+"\r\nEnter / Space · 다음 패널 F6");}
+        protected override void OnPaint(PaintEventArgs e){if(Opening){PaintOpening(e);return;}Color bg=Palette.Surface;e.Graphics.Clear(bg);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;string[] lines=Text.Split(new[]{"\r\n\r\n"},StringSplitOptions.None);int y=Math.Max(10,Height/2-36);int bw=Tokens.WaitingButtonWidth,bh=Tokens.ControlHeight,kw=Tokens.WaitingKeyWidth,kh=Tokens.WaitingKeyHeight;var action=new Rectangle(Math.Max(Tokens.Space8,(Width-bw)/2),y,Math.Min(bw,Width-2*Tokens.Space8),bh);using(var path=Palette.Round(action,Tokens.RadiusControl))using(var b=new SolidBrush(hover?Palette.ProjectTint:Palette.Address))e.Graphics.FillPath(b,path);TextRenderer.DrawText(e.Graphics,"패널 열기",Font,new Rectangle(action.Left+Tokens.Space10,y,Math.Max(1,action.Width-kw-Tokens.Space8-Tokens.Space10-5),bh),Palette.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);var key=new Rectangle(action.Right-kw-Tokens.Space8,y+(bh-kh)/2,kw,kh);using(var path=Palette.Round(key,Tokens.RadiusBadge))using(var pen=new Pen(Palette.Line))e.Graphics.DrawPath(pen,path);TextRenderer.DrawText(e.Graphics,"Enter",Font,key,Palette.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);if(lines.Length>1)TextRenderer.DrawText(e.Graphics,lines[1],Font,new Rectangle(18,y+44,Math.Max(1,Width-36),28),Palette.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PathEllipsis);if(Focused)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(action,3,3),Palette.Text,bg);}
+        void PaintOpening(PaintEventArgs e)
+        {
+            Color bg=Palette.Surface;e.Graphics.Clear(bg);string[] lines=Text.Split(new[]{"\r\n\r\n"},StringSplitOptions.None);
+            int y=Math.Max(10,Height/2-36),bh=Tokens.ControlHeight;
+            const TextFormatFlags line=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+            TextRenderer.DrawText(e.Graphics,lines[0],Font,new Rectangle(18,y,Math.Max(1,Width-36),bh),Palette.Muted,line);
+            // The path is dimmed halfway toward the surface: present for orientation, not a target.
+            Color m=Palette.Muted,faint=Color.FromArgb((m.R+bg.R)/2,(m.G+bg.G)/2,(m.B+bg.B)/2);
+            if(lines.Length>1)TextRenderer.DrawText(e.Graphics,lines[1],Font,new Rectangle(18,y+44,Math.Max(1,Width-36),28),faint,line|TextFormatFlags.PathEllipsis);
+            if(Focused)ControlPaint.DrawFocusRectangle(e.Graphics,new Rectangle(Math.Max(0,Width/2-Tokens.WaitingButtonWidth/2),y-3,Math.Min(Width,Tokens.WaitingButtonWidth),bh+6),Palette.Text,bg);
+        }
         protected override void Dispose(bool disposing){if(disposing)pathTip.Dispose();base.Dispose(disposing);}
     }
 }

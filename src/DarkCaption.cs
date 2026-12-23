@@ -50,7 +50,7 @@ namespace ProjectExplorer
         protected override void WndProc(ref Message m)
         {
             // WM_DWMCOLORIZATIONCOLORCHANGED: only matters when the opt-in system accent is on.
-            if(m.Msg==0x320&&Palette.UseSystemAccent&&themeButton!=null){Palette.SystemAccentChanged();BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)ApplyAppTheme();});}
+            if(m.Msg==0x320&&Palette.UseSystemAccent&&moreButton!=null){Palette.SystemAccentChanged();BeginInvoke((MethodInvoker)delegate{if(!IsDisposed)ApplyAppTheme();});}
             if(m.Msg==5)
             {
                 int next=m.WParam.ToInt32();bool restored=lastSizeState==1&&next==0;lastSizeState=next;
@@ -62,6 +62,14 @@ namespace ProjectExplorer
             if(m.Msg==0x112&&(m.WParam.ToInt64()&0xFFF0)==0xF120&&WindowState!=FormWindowState.Normal)
             {Rectangle restore=captionRestoreBounds;base.WndProc(ref m);if(WindowState==FormWindowState.Normal)WindowPlacementPolicy.RestoreVisible(this,restore.IsEmpty?Bounds:restore);RememberNormalBounds();return;}
             if(m.Msg==0x83&&FormBorderStyle==FormBorderStyle.None){m.Result=IntPtr.Zero;return;}
+            // WS_THICKFRAME stays for resize and snap, but WM_NCCALCSIZE above makes the client the whole
+            // window, so DefWindowProc's frame painting (WM_NCPAINT, WM_NCACTIVATE, the uxtheme
+            // WM_NCUAHDRAWCAPTION/FRAME pair) would draw the classic grey 3D sizing frame over the canvas edge.
+            if(FormBorderStyle==FormBorderStyle.None)
+            {
+                if(m.Msg==0x85||m.Msg==0xAE||m.Msg==0xAF){m.Result=IntPtr.Zero;return;}
+                if(m.Msg==0x86)m.LParam=new IntPtr(-1); // keep activation, skip the non-client repaint
+            }
             if(m.Msg==0x84&&FormBorderStyle==FormBorderStyle.None&&WindowState==FormWindowState.Normal)
             {
                 int packed=m.LParam.ToInt32();Point p=PointToClient(new Point((short)(packed&65535),(short)(packed>>16)));

@@ -20,6 +20,7 @@ namespace ProjectExplorer
             Application.SetCompatibleTextRenderingDefault(false);
             if(args.Contains("--cli-diagnostics")){int at=Array.IndexOf(args,"--cli-diagnostics");return SubscriptionProbe.Diagnostics(args[at+1]);}
             if(args.Contains("--resource-probe"))return ResourceBench.Run(args,System.Reflection.Assembly.GetExecutingAssembly());
+            if(args.Contains("--restore-bench"))return RestoreBench.Run(args);
             if(args.Contains("--theme-readback"))
             {
                 int at=Array.IndexOf(args,"--theme-readback");Environment.SetEnvironmentVariable("PROJECT_EXPLORER_SETTINGS",args[at+1]);Palette.LoadPreference();File.WriteAllText(args[at+2],Palette.ThemeName);return 0;

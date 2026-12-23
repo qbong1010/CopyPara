@@ -17,9 +17,12 @@ namespace ProjectExplorer
     {
         public string Glyph;
         public bool Active;
-        internal bool IconOnly;internal string DriveBadge;
+        internal bool IconOnly,Flash;internal string DriveBadge;
         // Address segment with a trailing chevron, and the sidebar section-title style.
         internal bool Chevron, SectionTitle; Font sectionFont;
+        // Sidebar entries (neutral selection) and the drive usage bar under a drive entry.
+        // Faint: secondary icon that rests quiet and turns up on hover/focus. RevealOnHover: hidden until Revealed (or focused).
+        internal bool SidebarItem, Faint, RevealOnHover, Revealed; internal double Usage = -1; internal string UsageText;
         protected override void Dispose(bool disposing) { if (disposing && sectionFont != null) sectionFont.Dispose(); base.Dispose(disposing); }
         // Hover/pressed fill radius. Window caption buttons pass 0 (square, like the OS).
         internal float Radius=Tokens.RadiusControl;
@@ -36,32 +39,49 @@ namespace ProjectExplorer
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color plate = Active ? Palette.Selected : hover ? Palette.Hover : BackColor;
+            if (RevealOnHover && !Revealed && !Focused && !hover) { e.Graphics.Clear(BackColor); return; }
+            Color rest = BackColor;
+            Color plate = SidebarItem && Active && !Flash ? Palette.SidebarSelected : Active || Flash ? Palette.Selected : hover ? Palette.Hover : rest;
             e.Graphics.Clear(Radius > 0 ? BackColor : plate);
             if (Radius > 0 && plate != BackColor)
             {
                 var smoothing = e.Graphics.SmoothingMode; e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var path = Palette.Round(new RectangleF(0, 0, Width, Height), U((int)Tokens.RadiusControl))) using (var brush = new SolidBrush(plate)) e.Graphics.FillPath(brush, path);
+                using (var path = Palette.Round(new RectangleF(0, 0, Width, Height), U((int)Tokens.RadiusControl)))
+                {
+                    using (var brush = new SolidBrush(plate)) e.Graphics.FillPath(brush, path);
+                }
                 e.Graphics.SmoothingMode = smoothing;
             }
-            Color ink = Enabled ? (Active ? Palette.Accent : ForeColor) : Palette.Muted;
+            // "Already pinned": the existing entry gets an accent outline for a moment.
+            if (Flash) { var smoothing = e.Graphics.SmoothingMode; e.Graphics.SmoothingMode = SmoothingMode.AntiAlias; using (var path = Palette.Round(new RectangleF(1, 1, Width - 2, Height - 2), U((int)Tokens.RadiusControl))) using (var pen = new Pen(Palette.Accent, U(Tokens.Space2))) e.Graphics.DrawPath(pen, path); e.Graphics.SmoothingMode = smoothing; }
+            Color ink = Enabled ? (Active && !SidebarItem ? Palette.Accent : ForeColor) : Palette.Muted;
             int inset = U(Tokens.Space10);
-            // Sidebar section title (Onlook .section-toggle): bold muted label, small chevron after it.
+            // Sidebar section title: small muted label, small chevron before it (the entries below carry the weight).
             if (SectionTitle)
             {
-                Font label = UiFonts.Relative(ref sectionFont, Font, Tokens.FontSection, FontStyle.Bold); Color quiet = hover ? Palette.Text : Palette.Muted;
-                int textWidth = Math.Min(Math.Max(0, Width - inset - U(Tokens.IconSmall + Tokens.Space8)), TextRenderer.MeasureText(Text, label, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width);
-                TextRenderer.DrawText(e.Graphics, Text, label, new Rectangle(inset, 0, textWidth, Height), quiet, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                int chevron = U(Tokens.CrumbChevron);
-                if (!string.IsNullOrEmpty(Glyph)) Palette.DrawGlyph(e.Graphics, Glyph, new Rectangle(inset + textWidth + U(Tokens.Space4), (Height - chevron) / 2, chevron, chevron), quiet);
+                Font label = UiFonts.Relative(ref sectionFont, Font, Tokens.FontCaption, FontStyle.Bold);
+                int chevron = U(Tokens.CrumbChevron), left = U(Tokens.Space4), textLeft = left + chevron + U(Tokens.Space8);
+                if (!string.IsNullOrEmpty(Glyph)) Palette.DrawGlyph(e.Graphics, Glyph, new Rectangle(left, (Height - chevron) / 2, chevron, chevron), Palette.Muted);
+                TextRenderer.DrawText(e.Graphics, Text, label, new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft), Height), Palette.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                 if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(3, 3, Width - 6, Height - 6), ink, BackColor);
                 return;
             }
+            // A drive entry keeps its icon and name in the top row; a thin usage bar sits below (the figures are in its tooltip and the status bar).
+            bool usage = Usage >= 0 && !IconOnly;
+            int row = usage ? Height - U(Tokens.DriveUsageHeight) : Height;
+            if (usage)
+            {
+                int left = U(Tokens.IconTextInset), width = Math.Max(1, Width - left - U(Tokens.Space8)), bar = Math.Max(2, U(Tokens.UsageBarHeight)), top = row - U(Tokens.Space2);
+                var smoothing = e.Graphics.SmoothingMode; e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var path = Palette.Round(new RectangleF(left, top, width, bar), bar / 2f)) using (var brush = new SolidBrush(Palette.CardLine)) e.Graphics.FillPath(brush, path);
+                using (var path = Palette.Round(new RectangleF(left, top, Math.Max(bar, (float)(width * Math.Min(1, Usage))), bar), bar / 2f)) using (var brush = new SolidBrush(Palette.Muted)) e.Graphics.FillPath(brush, path);
+                e.Graphics.SmoothingMode = smoothing;
+            }
             if (!string.IsNullOrEmpty(Glyph))
             {
-                int icon=U(Tokens.IconSize);int gx=IconOnly?(Width-icon)/2:U(Tokens.Space10);var glyphBounds=new Rectangle(gx,(Height-icon)/2,icon,icon);
+                int icon=U(Tokens.IconSize);int gx=IconOnly?(Width-icon)/2:U(Tokens.Space10);var glyphBounds=new Rectangle(gx,(row-icon)/2,icon,icon);
                 // Icons sit one step quieter than labels (Onlook: muted icon, text colour label).
-                Color glyphInk=Active||!Enabled||hover?ink:Palette.QuietIcon(ink);
+                Color glyphInk=Active||!Enabled||hover||Focused?ink:Faint?Palette.FaintIcon:Palette.QuietIcon(ink);
                 if(!string.IsNullOrEmpty(DriveBadge)&&IconOnly)
                 {
                     // Collapsed sidebar: the drive letter is the only label, so it gets its own
@@ -90,7 +110,7 @@ namespace ProjectExplorer
             string caption = Radius == 0 && string.IsNullOrEmpty(Glyph) ? UiIcons.CaptionGlyph(Text) : null;
             if (caption != null) { int box = U(Tokens.Space10 + Tokens.Space2); Palette.DrawGlyph(e.Graphics, caption, new Rectangle((Width - box) / 2, (Height - box) / 2, box, box), ink); }
             else if (!IconOnly&&!string.IsNullOrEmpty(Text))
-                TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(inset, 0, Math.Max(0, Width - inset - U(Tokens.Space8)), Height), ink, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(inset, 0, Math.Max(0, Width - inset - U(Tokens.Space8)), row), ink, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             if (Focused) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(3, 3, Width - 6, Height - 6), ink, BackColor);
         }
     }
@@ -114,7 +134,14 @@ namespace ProjectExplorer
         int hovered=-2;
         int first;
         internal bool PaneActive;
-        internal Color PaneTint;
+        // Items in the pane's current folder; -1 while unknown. Not drawn (the status bar shows the total);
+        // kept for the strip's accessible description.
+        int itemCount=-1;
+        internal int ItemCount{get{return itemCount;}set{if(itemCount!=value){itemCount=value;AccessibleDescription=CountText;}}}
+        internal string CountText{get{return itemCount<0?"":itemCount.ToString("N0")+"개 항목";}}
+        // The "+" rests faint and turns up on the active pane or while the pointer is over the header.
+        internal bool Strong;
+        Color AddInk{get{return Strong||PaneActive?Palette.Muted:Palette.FaintIcon;}}
         int U(int value) { return Tokens.Scale(value, Font); }
         public event EventHandler AddRequested;
         public event EventHandler CloseRequested;
@@ -154,8 +181,11 @@ namespace ProjectExplorer
             if(pages.TabCount==1)
             {
                 // Single tab: the folder name is the pane title (Onlook strong), bold only on the active pane.
-                TextRenderer.DrawText(e.Graphics,pages.TabPages[0].Text,PaneActive&&TitleFont!=null?TitleFont:Font,new Rectangle(U(4),0,Math.Max(1,TabArea-U(8)),Height),PaneActive?Palette.Text:Palette.InactiveText,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
-                Palette.DrawGlyph(e.Graphics,"add",new Rectangle(Width-U(32),(Height-add)/2,add,add),Palette.Muted);
+                Font titleInk=TitleFont!=null?TitleFont:Font;int room=Math.Max(1,TabArea-U(8));
+                const TextFormatFlags flags=TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+                int text=Math.Min(room,TextRenderer.MeasureText(e.Graphics,pages.TabPages[0].Text,titleInk,Size.Empty,flags&~TextFormatFlags.EndEllipsis).Width);
+                TextRenderer.DrawText(e.Graphics,pages.TabPages[0].Text,titleInk,new Rectangle(U(4),0,Math.Max(1,text),Height),PaneActive?Palette.Text:Palette.InactiveText,flags);
+                Palette.DrawGlyph(e.Graphics,"add",new Rectangle(Width-U(32),(Height-add)/2,add,add),AddInk);
                 if(Focused)ControlPaint.DrawFocusRectangle(e.Graphics,new Rectangle(2,3,Math.Max(1,TabArea-3),Height-6),Palette.Text,BackColor);
                 return;
             }
@@ -176,7 +206,7 @@ namespace ProjectExplorer
                 Palette.DrawGlyph(e.Graphics, "close", new Rectangle(rect.Right - U(22), rect.Top + (rect.Height - U(Tokens.IconSmall - 2)) / 2, U(Tokens.IconSmall - 2), U(Tokens.IconSmall - 2)), Palette.Muted);
             }
             e.Graphics.SmoothingMode = smoothing;
-            Palette.DrawGlyph(e.Graphics, "add", new Rectangle(Width - U(35), (Height - add) / 2, add, add), Palette.Accent);
+            Palette.DrawGlyph(e.Graphics, "add", new Rectangle(Width - U(35), (Height - add) / 2, add, add), AddInk);
             if (pages.TabCount > Capacity&&Reserved>U(Tokens.TabAddZone))
             {
                 Palette.DrawGlyph(e.Graphics, "chevron_left", new Rectangle(Width - U(112), (Height - add) / 2, add, add), Palette.Muted);

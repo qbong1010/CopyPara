@@ -112,7 +112,7 @@ namespace ProjectExplorer
             if(panes.Any(p=>p.Tabs.TabPages.Cast<TabPage>().Any(t=>t.Tag is ExplorerHost&&(((ExplorerHost)t.Tag).IsBusy||((ExplorerHost)t.Tag).HasEditWindow))))return false;
             WorkspacePreset layout=ProjectManagement.Copy(step.Preset),before=CapturePreset(true);
             Management.Undo=before;if(!SavePaneSettings())return false;
-            changingProject=true;workspace.SuspendLayout();
+            CancelVisibleOpen();changingProject=true;workspace.SuspendLayout();
             try
             {
                 for(int i=0;i<4;i++)
@@ -134,7 +134,7 @@ namespace ProjectExplorer
                 LoadRatios(layout.Ratios);activePane=Math.Max(0,Math.Min(Math.Max(1,layout.Count)-1,Math.Min(3,layout.ActivePane)));SetPaneCount(layout.Count,false);
             }
             finally{workspace.ResumeLayout(true);changingProject=false;}
-            EnsurePane(activePane);PaintPaneHeaders();UpdateState();bool saved=SavePaneSettings();
+            EnsurePane(activePane);PaintPaneHeaders();UpdateState();bool saved=SavePaneSettings();ScheduleVisibleOpen();
             notice=saved?(undo?"직전 구성을 복원했습니다.":"단계의 폴더 프리셋을 적용했습니다. 직전 구성은 되돌릴 수 있습니다."):settingsError;
             return saved;
         }
@@ -182,6 +182,13 @@ namespace ProjectExplorer
             }
             else Body.Controls.Add(c);return c;
         }
+        // Swaps the native square border for a thin token frame that turns accent on focus.
+        protected static void Frame(TextBox box)
+        {
+            Control content=box.Multiline?box.Parent:box;var list=content.Parent;int at=list.Controls.GetChildIndex(content);
+            var frame=new FieldFrame{Height=box.Multiline?content.Height+8:28,Margin=content.Margin,TabIndex=content.TabIndex};
+            box.BorderStyle=BorderStyle.None;content.Margin=Padding.Empty;frame.Attach(content,box);list.Controls.Add(frame);list.Controls.SetChildIndex(frame,at);
+        }
         protected ChromeButton Action(string text,Action action)
         {var c=new ChromeButton(text,null){Height=34,Margin=new Padding(0,3,0,3),AccessibleName=text};c.Click+=delegate{action();};Body.Controls.Add(c);return c;}
         internal virtual void SelectFirst(){SelectNextControl(null,true,true,true,false);}
@@ -204,6 +211,8 @@ namespace ProjectExplorer
         readonly ComboBox contacts=new OverlayChoice{Height=28};
         readonly TextBox role,name,email,phone;
         readonly Label schedule;
+        readonly PrimaryButton save;
+        string saved;
         internal ManagementDrawer(ExplorerForm owner):base(owner,"프로젝트 관리")
         {
             Draft=ProjectManagement.Copy(owner.Management);Draft.Normalize();
@@ -213,7 +222,7 @@ namespace ProjectExplorer
             currency.Items.AddRange(new object[]{"KRW","USD","EUR","JPY"});currency.SelectedItem=Draft.Currency;if(currency.SelectedIndex<0)currency.SelectedIndex=0;currency.AccessibleName="계약 통화";Body.Controls.Add(currency);
             Roots=Field("프로젝트 자료 위치 · 한 줄에 한 폴더",string.Join(Environment.NewLine,Draft.Roots),68);Roots.MaxLength=8000;
             TextLine("등록한 로컬 폴더 안에서만 AI 범위를 만듭니다.",34);
-            Action("변경 저장",delegate{Save();});Feedback=new Label{Text="저장 전 편집 내용은 닫거나 프로젝트 전환 시 취소됩니다.",Dock=DockStyle.Bottom,Height=60,Padding=new Padding(14,8,14,8),AutoEllipsis=true,AccessibleName="프로젝트 관리 저장 상태"};Controls.Add(Feedback);
+            Feedback=new Label{Text="저장 전 편집 내용은 닫거나 프로젝트 전환 시 취소됩니다.",Dock=DockStyle.Fill,Padding=new Padding(14,6,14,4),AutoEllipsis=true,AccessibleName="프로젝트 관리 저장 상태"};
             TextLine("마일스톤 · 폴더 프리셋",25);Body.Controls.Add(timeline);timeline.SizeChanged+=delegate{foreach(Control c in timeline.Controls)c.Width=Math.Max(80,timeline.ClientSize.Width-4);};
             StepName=Field("단계 이름", "",26);StepDate=Field("단계 예정일 · YYYY-MM-DD (선택)","",26);
             Action("현재 1–4분할 구성을 단계로 저장",AddStep);
@@ -222,10 +231,23 @@ namespace ProjectExplorer
             role=Field("역할", "",26);name=Field("이름", "",26);email=Field("메일", "",26);phone=Field("전화", "",26);
             Action("이 연락처를 편집 목록에 반영",UpdateContact);
             Action("역할·이름 복사",delegate{Copy((role.Text+" "+name.Text).Trim());});Action("메일 복사",delegate{Copy(email.Text);});Action("전화 복사",delegate{Copy(phone.Text);});
-            Action("연락처·관리 변경 저장",delegate{Save();});
             contacts.SelectedIndexChanged+=delegate{int i=contacts.SelectedIndex-1;var c=i>=0&&i<Draft.Contacts.Count?Draft.Contacts[i]:new ProjectContact();role.Text=c.Role;name.Text=c.Name;email.Text=c.Email;phone.Text=c.Phone;};
-            RefreshContacts();RefreshTimeline();Fit();ApplyPalette();
+            RefreshContacts();RefreshTimeline();
+            // The one primary action stays below the scrolling body; tab order is body, save, close.
+            save=new PrimaryButton{Text="변경 저장",AccessibleName="변경 저장",Dock=DockStyle.Fill};save.Click+=delegate{Save();};
+            var action=new Panel{Dock=DockStyle.Bottom,Height=46,Padding=new Padding(14,0,32,10)};action.Controls.Add(save);
+            var footer=new Panel{Dock=DockStyle.Bottom,Height=100,Padding=new Padding(0,1,0,0),TabIndex=1};footer.Controls.Add(Feedback);footer.Controls.Add(action);
+            footer.Paint+=delegate(object sender,PaintEventArgs e){using(var p=new Pen(Palette.Line))e.Graphics.DrawLine(p,0,0,footer.Width,0);};
+            Controls[1].TabIndex=2;Controls.Add(footer);MinimumSize=new Size(280,240);
+            foreach(var box in new[]{Start,End,Amount,Roots,StepName,StepDate,role,name,email,phone})Frame(box);
+            foreach(var box in new[]{Start,End,Amount})box.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyData!=Keys.Enter)return;e.SuppressKeyPress=true;Save();};
+            saved=Snapshot();foreach(var box in new[]{Start,End,Amount,Roots})box.TextChanged+=delegate{MarkChanges();};
+            currency.SelectedIndexChanged+=delegate{MarkChanges();};MarkChanges();
+            Fit();ApplyPalette();
         }
+        // Compares what Save would write from the editor with what was last saved.
+        string Snapshot(){return new JavaScriptSerializer().Serialize(new object[]{Start.Text,End.Text,Amount.Text,currency.Text,Roots.Text,Draft.Contacts,Draft.Milestones});}
+        void MarkChanges(){save.Dirty=Snapshot()!=saved;save.AccessibleDescription=save.Dirty?"저장하지 않은 변경 있음":"저장할 변경 없음";}
         void Schedule(){var m=new ProjectManagement{Start=Start.Text,End=End.Text};schedule.Text=m.Schedule(DateTime.Today);}
         void Copy(string value){try{if(!string.IsNullOrEmpty(value)){Clipboard.SetText(value);Feedback.Text="명시한 연락처 정보를 복사했습니다.";}}catch(Exception ex){Feedback.Text="복사 실패: "+ex.Message;}}
         void RefreshContacts(){contacts.Items.Clear();contacts.Items.Add("+ 새 연락처");foreach(var c in Draft.Contacts)contacts.Items.Add(c.ToString());contacts.SelectedIndex=0;}
@@ -234,7 +256,7 @@ namespace ProjectExplorer
             if(string.IsNullOrWhiteSpace(role.Text+name.Text+email.Text+phone.Text)){Feedback.Text="연락처 값을 입력하세요.";return;}
             var c=new ProjectContact{Role=role.Text.Trim(),Name=name.Text.Trim(),Email=email.Text.Trim(),Phone=phone.Text.Trim()};int i=contacts.SelectedIndex-1;
             if(i>=0)Draft.Contacts[i]=c;else if(Draft.Contacts.Count<30)Draft.Contacts.Add(c);else{Feedback.Text="연락처는 최대 30개입니다.";return;}
-            RefreshContacts();Feedback.Text="편집 목록에 반영했습니다. 변경 저장을 눌러 보관하세요.";
+            RefreshContacts();MarkChanges();Feedback.Text="편집 목록에 반영했습니다. 변경 저장을 눌러 보관하세요.";
         }
         internal bool Save()
         {
@@ -247,7 +269,7 @@ namespace ProjectExplorer
                 Draft.Start=Start.Text.Trim();Draft.End=End.Text.Trim();Draft.Amount=string.IsNullOrWhiteSpace(Amount.Text)?(decimal?)null:decimal.Parse(Amount.Text,NumberStyles.Number,CultureInfo.CurrentCulture);Draft.Currency=currency.Text;
                 string[] roots=Roots.Lines.Where(x=>!string.IsNullOrWhiteSpace(x)).Select(x=>ScopeBuilder.ValidRoot(x.Trim())).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 if(roots.Length>16)throw new InvalidDataException("자료 위치는 최대 16개입니다.");Draft.Roots=roots;
-                bool ok=Owner.SaveManagement(ProjectId,ProjectManagement.Copy(Draft));Feedback.Text=ok?"이 프로젝트의 로컬 설정에 저장했습니다.":"저장 실패 · 기존 값을 보존했습니다. 파일 권한과 상태를 확인하세요.";return ok;
+                bool ok=Owner.SaveManagement(ProjectId,ProjectManagement.Copy(Draft));if(ok){saved=Snapshot();MarkChanges();}Feedback.Text=ok?"이 프로젝트의 로컬 설정에 저장했습니다.":"저장 실패 · 기존 값을 보존했습니다. 파일 권한과 상태를 확인하세요.";return ok;
             }
             catch(Exception ex){Feedback.Text=ex.Message;return false;}
         }
@@ -256,7 +278,7 @@ namespace ProjectExplorer
             DateTime date;if(string.IsNullOrWhiteSpace(StepName.Text)){Feedback.Text="단계 이름을 입력하세요.";return;}
             if(!string.IsNullOrWhiteSpace(StepDate.Text)&&!ProjectManagement.DateValue(StepDate.Text,out date)){Feedback.Text="예정일을 YYYY-MM-DD로 입력하세요.";return;}
             if(Draft.Milestones.Count>=24){Feedback.Text="단계는 최대 24개입니다.";return;}
-            Draft.Milestones.Add(new ProjectMilestone{Name=StepName.Text.Trim(),Date=StepDate.Text.Trim(),Preset=Owner.CapturePreset()});RefreshTimeline();Feedback.Text="단계를 편집 목록에 추가했습니다. 변경 저장을 눌러 보관하세요.";
+            Draft.Milestones.Add(new ProjectMilestone{Name=StepName.Text.Trim(),Date=StepDate.Text.Trim(),Preset=Owner.CapturePreset()});RefreshTimeline();MarkChanges();Feedback.Text="단계를 편집 목록에 추가했습니다. 변경 저장을 눌러 보관하세요.";
         }
         void RefreshTimeline()
         {
@@ -267,6 +289,44 @@ namespace ProjectExplorer
                 button.Click+=delegate{if(Owner.CurrentProjectId!=ProjectId)return;bool ok=Owner.ApplyMilestone(ProjectId,step,false);Draft.Undo=Owner.Management.Undo;Feedback.Text=ok?"단계를 적용했습니다. 다른 패널은 클릭할 때 열립니다.":"적용 실패 · 탐색/편집 또는 저장 상태를 확인하세요.";};timeline.Controls.Add(button);
             }
             foreach(Control c in timeline.Controls)c.Width=Math.Max(80,timeline.Width-4);
+        }
+    }
+    // Filled accent button; with nothing to save it looks inactive but keeps its place in the tab order.
+    internal sealed class PrimaryButton:Button
+    {
+        bool dirty,hover;
+        internal bool Dirty{get{return dirty;}set{if(dirty!=value){dirty=value;Cursor=value?Cursors.Hand:Cursors.Default;Invalidate();}}}
+        internal PrimaryButton(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);}
+        internal Color Fill{get{return !dirty?Palette.Address:hover&&!SystemInformation.HighContrast?Palette.Mix(Palette.ProjectAccent,Palette.Text,12):Palette.ProjectAccent;}}
+        internal Color Ink{get{return SystemInformation.HighContrast?(dirty?SystemColors.HighlightText:SystemColors.GrayText):dirty?Palette.Surface:Palette.Muted;}}
+        protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
+        protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Palette.Surface);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var path=Palette.Round(new RectangleF(.5f,.5f,Width-1,Height-1),Tokens.RadiusControl*DeviceDpi/96f))
+            {
+                using(var b=new SolidBrush(Fill))e.Graphics.FillPath(b,path);
+                if(!dirty)using(var p=new Pen(Palette.Line))e.Graphics.DrawPath(p,path);
+            }
+            TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,new Rectangle(3,3,Width-6,Height-6),Ink,Fill);
+        }
+    }
+    internal sealed class FieldFrame:Panel
+    {
+        Control content;TextBox box;
+        internal FieldFrame(){SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.ResizeRedraw,true);Cursor=Cursors.IBeam;}
+        internal void Attach(Control inner,TextBox text){content=inner;box=text;content.Dock=DockStyle.None;Controls.Add(content);box.GotFocus+=delegate{Invalidate();};box.LostFocus+=delegate{Invalidate();};PerformLayout();}
+        internal Color Edge{get{return box!=null&&box.Focused?Palette.ProjectAccent:Palette.Line;}}
+        protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(content==null)return;int height=box.Multiline?Height-8:box.PreferredHeight;content.SetBounds(8,(Height-height)/2,Math.Max(0,Width-16),height);}
+        protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(box!=null)box.Focus();}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Palette.Surface);e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float width=box!=null&&box.Focused?2:1;
+            using(var path=Palette.Round(new RectangleF(width/2,width/2,Width-width-1,Height-width-1),Tokens.RadiusControl*DeviceDpi/96f))
+            {using(var b=new SolidBrush(Palette.Address))e.Graphics.FillPath(b,path);using(var p=new Pen(Edge,width))e.Graphics.DrawPath(p,path);}
         }
     }
     internal sealed class OverlayChoice:ComboBox

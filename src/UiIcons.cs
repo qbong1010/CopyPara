@@ -18,7 +18,7 @@ namespace ProjectExplorer
             {"push_pin",0xE718},{"desktop_windows",0xE7F4},{"storage",0xEDA2},
             {"lan",0xE8CE},{"add",0xE710},{"close",0xE711},{"more_horiz",0xE712},
             {"chevron_left",0xE76B},{"chevron_right",0xE76C},{"expand_more",0xE70D},{"chat",0xE8BD},{"edit",0xE70F},
-            {"caption_minimize",0xE921},{"caption_maximize",0xE922},{"caption_restore",0xE923},{"caption_close",0xE8BB}
+            {"caption_minimize",0xE921},{"caption_maximize",0xE922},{"search",0xE721},{"light_mode",0xE706},{"dark_mode",0xE708},{"caption_restore",0xE923},{"caption_close",0xE8BB}
         };
         static readonly string family=Resolve();
         static readonly Dictionary<int,Font> fonts=new Dictionary<int,Font>();
@@ -40,8 +40,24 @@ namespace ProjectExplorer
         // 0.84 of the box keeps the visible size of the old icons.
         internal static int EmFor(int box){return Math.Max(8,(int)Math.Round(box*.84));}
         static bool IsCaption(string name){return name.StartsWith("caption_",StringComparison.Ordinal);}
+        // Layout and view toggles have no matching pair in the icon fonts; they are drawn as outlines
+        // so the 4-split, 2-split and tile buttons read the same on Windows 10 and 11.
+        static bool DrawShape(Graphics g,string name,Rectangle b,Color color)
+        {
+            if(name!="split4"&&name!="split2"&&name!="view_tiles")return false;
+            float u=b.Width/18f;var mode=g.SmoothingMode;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var pen=new Pen(color,Math.Max(1f,1.4f*u)))
+            {
+                Action<float,float,float,float> box=(x,y,w,h)=>{using(var path=Palette.Round(new RectangleF(b.Left+x*u,b.Top+y*u,w*u,h*u),1.5f*u))g.DrawPath(pen,path);};
+                if(name=="split4"){box(2,2,6,6);box(10,2,6,6);box(2,10,6,6);box(10,10,6,6);}
+                else if(name=="split2"){box(2,2.5f,14,13);g.DrawLine(pen,b.Left+9*u,b.Top+2.5f*u,b.Left+9*u,b.Top+15.5f*u);}
+                else {box(2,2.5f,14,5.5f);box(2,10,14,5.5f);}
+            }
+            g.SmoothingMode=mode;return true;
+        }
         internal static void Draw(Graphics graphics,string name,Rectangle bounds,Color color)
         {
+            if(DrawShape(graphics,name,bounds,color))return;
             int code;
             if(family==null||!segoe.TryGetValue(name,out code)){MaterialIcons.Draw(graphics,name,bounds,color);return;}
             int em=IsCaption(name)?Math.Max(8,bounds.Height-2):EmFor(bounds.Height);Font font;
